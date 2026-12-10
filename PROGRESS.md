@@ -46,7 +46,7 @@ The user accepted the recommendations for decisions A-D.
 
 ## What is left
 
-- Commit. Nothing since v1.3.0 (20 Nov) is committed.
+- 1.4.0 is on GitHub, as tag and release v1.4.0 (10 Dec 2026). `git` and `gh` run through WSL; they aren't installed on Windows.
 - The version is 1.4.0, set in `dashboard/package.json` (the app and installer) and `dashboard/src-tauri/Cargo.toml` (the exe's Windows properties). Change both, then build again.
 - Known problems in SOAR, left alone during the move: FLOWSTATE-SOAR.md, section 7.
 - Never tried: packet capture with the real Npcap.
