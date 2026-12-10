@@ -18,7 +18,7 @@
 
 ## Download & Install
 
-1. Go to the [latest release](https://github.com/CoerieBritz/flowstate/releases/latest) and download `FlowState_1.3.0_x64-setup`.
+1. Go to the [latest release](https://github.com/CoerieBritz/flowstate/releases/latest) and download the file ending in `_x64-setup.exe`.
 2. Run the installer. Windows SmartScreen may warn because the installer isn't code-signed yet — click **More info → Run anyway**.
 3. Launch **FlowState** from the Start menu. It asks for Administrator rights, which it needs to see which process owns each connection.
 
@@ -28,30 +28,38 @@
 
 ## Features
 
-The dashboard is grouped into three sections:
+The switch at the top right changes between three views.
 
-### Monitor
+### FlowState
 | Tab | What it does |
 |-----|--------------|
 | **Traffic** | Live download/upload chart, top apps by bandwidth, session totals, global connection map |
 | **Analytics** | Sankey flow (process → host → port), bandwidth treemap, top talkers |
-| **Firewall** | Persistent IP/CIDR blocklist, app-level block rules, undo |
-
-### Network
-| Tab | What it does |
-|-----|--------------|
+| **History** | Traffic per app for up to 30 days, and the addresses and countries each app contacted |
+| **Firewall** | Block whole apps with Windows Firewall rules, or stop a process |
 | **Map** | Force-directed topology of your machine, gateway, LAN devices and remote hosts |
 | **Connections** | Every active connection with process, host, port, status, threat score, and one-click Block IP / Kill Process / Snapshot |
 
-### SOAR
-| Tab | What it does |
-|-----|--------------|
-| **Alerts** | Live alert feed — new processes, bandwidth spikes, threat feed matches |
-| **Incidents** | Alerts correlated into incidents with severity, status and recommended actions |
-| **Playbooks** | YAML automation — create, edit, enable/disable and dry-run playbooks in the app |
-| **Audit** | Record of every response action taken, with timestamps and results |
+**Settings** (gear icon): bandwidth alert limit, poll interval, display limits.
 
-**Settings** (gear icon): API keys, alert thresholds, poll interval, threat feed refresh.
+### FlowState-NET
+| Page | What it does |
+|------|--------------|
+| **Topology** | Map and list of the devices on your network, with a warning for new ones |
+| **Ping / Traceroute** | Latency, jitter and packet loss over time; the route to a host |
+| **Port scan** | TCP connect scan of your own network, plus this PC's open connections |
+| **Traffic monitor** | Throughput and traffic distribution |
+| **Packet capture** | Needs [Npcap](https://npcap.com/), which you install yourself |
+
+### FlowState-SOAR
+| Page | What it does |
+|------|--------------|
+| **Alerts** | Live alert feed — new processes, bandwidth spikes, threat feed matches |
+| **Correlation Rules** | The built-in rules, and the incidents they and the playbooks created, with severity, status and recommended actions |
+| **Playbooks** | YAML automation — create, edit, enable/disable and dry-run playbooks in the app |
+| **Response Actions** | Record of every response action with undo, blocked IPs, persistent blocklist |
+| **Threat Intel** | Loaded threat feeds and a button to update them |
+| **Settings** | API keys |
 
 ### Threat intelligence
 - Local blocklist feeds: [Feodo Tracker](https://feodotracker.abuse.ch/), [URLhaus](https://urlhaus.abuse.ch/), [Spamhaus DROP/EDROP](https://www.spamhaus.org/drop/), [Emerging Threats](https://rules.emergingthreats.net/) — downloaded automatically on first run
@@ -61,15 +69,16 @@ The dashboard is grouped into three sections:
 ### Correlation rules
 | Rule | Detects |
 |------|---------|
-| R1 | Multiple threat-feed hits from the same remote IP |
+| R1 | One process connecting to the same destination again and again, on an unusual port |
 | R2 | One process connecting to several flagged destinations |
-| R3 | New process connecting to known C2 infrastructure |
+| R3 | Two or more processes contacting the same flagged destination |
 | R4 | Process exceeding 2× its 1-hour bandwidth average |
 | R5 | First outbound connection from a process |
 
 ### Response actions
 All actions are **alert-only by default** and need your confirmation:
 - Block IP (Windows Firewall rule) — refuses private, loopback and gateway addresses
+- Block app (Windows Firewall rules for that program) — needs Administrator rights
 - Kill process — refuses critical Windows processes and FlowState itself
 - Capture connection snapshot to JSON
 - Add to persistent blocklist, with undo
@@ -82,7 +91,7 @@ All actions are **alert-only by default** and need your confirmation:
 
 ## Known limitations
 
-- **Per-app bandwidth is estimated.** Total system traffic is split across apps by their share of connections. Real per-process byte counting (via Windows ETW) is planned.
+- **Without Administrator rights, per-app bandwidth is an estimate.** The app says so. With them, real traffic is measured per process (Windows ETW).
 - **Windows only.** Linux/macOS are not supported yet.
 - **Alerts can be noisy** on a busy machine — tune thresholds in Settings.
 
@@ -91,15 +100,16 @@ All actions are **alert-only by default** and need your confirmation:
 ## Configuration
 
 ### API keys (optional)
-Add them in **Settings**. Without them, local threat feed matching still works.
+Add them in **FlowState-SOAR → Settings**. Without them, local threat feed matching still works.
 
 | Service | Free tier | Sign up |
 |---------|-----------|---------|
 | VirusTotal | 4 req/min, 500/day | [virustotal.com](https://www.virustotal.com/gui/join-us) |
 | AbuseIPDB | 1,000 checks/day | [abuseipdb.com](https://www.abuseipdb.com/register) |
+| URLhaus | Free Auth-Key, needed for the URLhaus feed | [auth.abuse.ch](https://auth.abuse.ch/) |
 
 ### Playbooks
-Edit in the **Playbooks** tab, or as YAML files in the `playbooks` folder of the data directory:
+Edit them in **FlowState-SOAR → Playbooks**, or as YAML files in the `playbooks` folder of the data directory:
 
 ```yaml
 name: my_custom_playbook
@@ -127,15 +137,18 @@ Installed app: `%APPDATA%\com.coerie.flowstate\`
 
 | Path | Contents |
 |------|----------|
-| `history.db` | Traffic history, connection snapshots, threat cache |
+| `history.db` | Traffic history (30 days), known apps, alerts, threat cache |
+| `network.db` | Devices found on your network |
+| `incidents.json` | Incidents |
 | `settings.json` | Settings and API keys |
-| `feeds\` | Downloaded threat feeds (drop your own `.txt`/`.csv` of IPs here) |
+| `feeds\` | Downloaded threat feeds |
+| `geo\` | Country database, [IP Geolocation by DB-IP](https://db-ip.com) (CC BY 4.0) |
 | `playbooks\` | Your playbooks |
 | `snapshots\` | Captured connection snapshots |
 | `audit.log` | Response action log |
 | `flowstate.log` | App and backend log — check this first if something breaks |
 
-Nothing leaves your machine except threat feed downloads and the optional VirusTotal/AbuseIPDB lookups.
+Nothing about your traffic leaves your machine, except the addresses you look up with VirusTotal or AbuseIPDB (with your own keys; addresses on a threat feed are looked up automatically) and normal DNS queries for host names. FlowState downloads its threat feeds and country database.
 
 ---
 
@@ -157,9 +170,10 @@ cd dashboard && npm install && cd ..
 | `build_release.bat` | Builds the installer into `dashboard\src-tauri\target\release\bundle\nsis\` |
 
 **Browser-only dev mode (no Tauri):**
-1. As Administrator: `py flowstate_backend.py` — it prints a line `VITE_WS_TOKEN=...`
-2. Put that line in `dashboard/.env.local`
-3. `cd dashboard && npm run dev`, then open http://localhost:5173
+1. As Administrator: `py flowstate_backend.py` — it puts the login token in `dashboard/.env.local`
+2. `cd dashboard && npm run dev`, then open http://localhost:5173
+
+**Tests:** `py -m unittest discover tests`
 
 ---
 
@@ -176,10 +190,9 @@ cd dashboard && npm install && cd ..
 ## Contributing
 
 Contributions welcome — especially:
-- Real per-process bandwidth via ETW
 - New threat feeds (`soar/threat_intel.py`) and correlation rules (`soar/correlator.py`)
 - New playbook triggers (`soar/playbooks.py`)
-- Tests for the SOAR modules
+- More tests (`tests/`)
 
 Fork, create a branch, keep each PR to one feature or fix, and open a pull request.
 

@@ -10,7 +10,7 @@ Trigger types
 threat_flagged    — one or more connections matched a local threat feed
 bandwidth_spike   — a correlator R4 incident is present (2× avg bandwidth)
 new_process       — a correlator R5 incident is present (first outbound)
-port_scan         — single remote IP appears on ≥5 distinct local ports
+port_scan         — single remote IP connected in to ≥5 of our listening ports
 
 NEVER auto-executes: every playbook incident is a recommendation only.
 All response actions still require explicit user confirmation.
@@ -37,11 +37,15 @@ incident:
 
 from __future__ import annotations
 
+import ipaddress
+import re
 import time
 import uuid
 from collections import defaultdict
 from pathlib import Path
 from typing import Optional
+
+from .correlator import expired_incidents
 
 # ── Minimal YAML parser (no PyYAML dependency) ────────────────────────
 
@@ -150,6 +154,52 @@ def _load_yaml(path: Path) -> dict:
             stack.append((indent, value))
 
     return root
+
+
+def _write_enabled(path: Path, enabled: bool) -> None:
+    """
+    Change only the `enabled:` line of a playbook file, so that comments and
+    layout survive. Raises OSError or ValueError, leaving the file as it was.
+    """
+    text = path.read_bytes().decode("utf-8")
+    value = "true" if enabled else "false"
+    changed, found = re.subn(r"(?m)^(enabled[ \t]*:)[ \t]*[^#\r\n]*?([ \t]+#[^\r\n]*)?(?=\r?$)",
+                             lambda m: f"{m[1]} {value}{m[2] or ''}", text)
+    if not found:
+        changed = f"{text.rstrip()}\n\nenabled: {value}\n"
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        tmp.write_bytes(changed.encode("utf-8"))
+        if _load_yaml(tmp) != {**_load_yaml(path), "enabled": enabled}:
+            raise ValueError("its 'enabled' line could not be changed safely")
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+# ── Port-scan detection ───────────────────────────────────────────────
+
+def _inbound_ports_by_remote(connections: list[dict]) -> dict[str, set[int]]:
+    """
+    Map each remote IP to the distinct listening ports it has connected to.
+
+    Only inbound connections count: one site opened in several browser tabs
+    also uses many local ports, but those are ours, not probed by the remote.
+    """
+    ports: dict[str, set[int]] = defaultdict(set)
+    for conn in connections:
+        rip, lport = conn.get("remote", ""), conn.get("local_port", 0)
+        if not (conn.get("inbound") and rip and lport):
+            continue
+        if rip == conn.get("local_addr"):       # this PC talking to itself
+            continue
+        try:
+            if ipaddress.ip_address(rip).is_loopback:
+                continue
+        except ValueError:
+            continue
+        ports[rip].add(lport)
+    return ports
 
 
 # ── Playbook definition ───────────────────────────────────────────────
@@ -305,15 +355,44 @@ class PlaybookEngine:
             return True
         return False
 
+    def export_incidents(self) -> list[dict]:
+        """Everything needed to restore the incidents after a restart."""
+        for gone in expired_incidents(
+            [(i["id"], i["status"], i["updated_at"]) for i in self._incidents.values()], time.time()
+        ):
+            del self._incidents[gone]
+        self._active_keys = {k: i for k, i in self._active_keys.items() if i in self._incidents}
+        keys = {i: list(k) for k, i in self._active_keys.items()}
+        return [
+            {**{k: sorted(v) if isinstance(v, set) else v for k, v in inc.items()},
+             "key": keys.get(inc["id"])}
+            for inc in self._incidents.values()
+        ]
+
+    def import_incidents(self, saved: list[dict]) -> None:
+        for d in saved:
+            inc = {k: v for k, v in d.items() if k != "key"}
+            for field in ("processes", "ips", "pending_enrichment"):
+                if field in inc:
+                    inc[field] = set(inc[field])
+            self._incidents[inc["id"]] = inc
+            if d.get("key"):
+                self._active_keys[tuple(d["key"])] = inc["id"]
+
     def get_playbooks_list(self) -> list[dict]:
         return [pb.to_dict() for pb in self.playbooks]
 
-    def set_enabled(self, name: str, enabled: bool) -> bool:
+    def set_enabled(self, name: str, enabled: bool) -> dict:
+        """Switch a playbook on or off, and remember that in its file."""
         for pb in self.playbooks:
             if pb.name == name:
+                try:
+                    _write_enabled(pb.path, enabled)
+                except (OSError, ValueError) as exc:
+                    return {"success": False, "error": f"Could not save {pb.path.name}: {exc}"}
                 pb.enabled = enabled
-                return True
-        return False
+                return {"success": True, "details": f"Playbook '{name}' {'enabled' if enabled else 'disabled'}"}
+        return {"success": False, "error": f"Playbook '{name}' not found"}
 
     def get_activity_log(self, limit: int = 50) -> list[dict]:
         return list(reversed(self._activity_log[-limit:]))
@@ -404,13 +483,7 @@ class PlaybookEngine:
                     })
 
         elif t == "port_scan":
-            remote_local_ports: dict[str, set] = defaultdict(set)
-            for conn in connections:
-                rip   = conn.get("remote", "")
-                lport = conn.get("local_port", 0)
-                if rip and lport:
-                    remote_local_ports[rip].add(lport)
-            for rip, ports in remote_local_ports.items():
+            for rip, ports in _inbound_ports_by_remote(connections).items():
                 if len(ports) >= pb.min_port_count:
                     matches.append({
                         "ip":     rip,
@@ -596,17 +669,7 @@ class PlaybookEngine:
         now: float,
         connections: list[dict],
     ) -> None:
-        # Detect when a single remote IP is seen on many of our local ports
-        # (inbound port scan) — or connecting to many remote ports (outbound probe).
-        # We check INBOUND: same remote IP → distinct local_port values
-        remote_local_ports: dict[str, set[int]] = defaultdict(set)
-        for conn in connections:
-            rip   = conn.get("remote", "")
-            lport = conn.get("local_port", 0)
-            if rip and lport:
-                remote_local_ports[rip].add(lport)
-
-        for rip, ports in remote_local_ports.items():
+        for rip, ports in _inbound_ports_by_remote(connections).items():
             if len(ports) < pb.min_port_count:
                 continue
             # Cooldown: don't re-fire for same IP within 5 minutes

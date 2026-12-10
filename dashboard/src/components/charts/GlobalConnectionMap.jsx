@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from "react";
+import topoData from "world-atlas/countries-110m.json";   // bundled: works offline
 import {
   geoNaturalEarth1, geoPath, geoInterpolate, geoGraticule,
 } from "d3-geo";
@@ -11,15 +12,13 @@ import { T, withAlpha } from "../../lib/theme";
 // GLOBAL CONNECTION MAP — d3-geo Natural Earth + TopoJSON world atlas
 // ════════════════════════════════════════════════════════════════════
 
-const TOPO_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json";
-
 const PROTO_COLOR = { HTTPS: "#22c55e", HTTP: T.warning };
 
 function protoColor(proto) {
   return PROTO_COLOR[proto] || "#f97316";
 }
 
-export function GlobalConnectionMap({ connections, apps }) {
+export function GlobalConnectionMap({ connections }) {
   const containerRef   = useRef(null);
   const canvasRef      = useRef(null);
   const animRef        = useRef(null);
@@ -28,29 +27,13 @@ export function GlobalConnectionMap({ connections, apps }) {
   const containerWidth = useContainerWidth(containerRef, 760);
   const H              = Math.max(200, Math.round(containerWidth * 9 / 16));
 
-  const [topoData, setTopoData] = useState(null);
-  const [geoError, setGeoError] = useState(false);
   const [tooltip,  setTooltip]  = useState(null);
   const [selected, setSelected] = useState(null);
 
   const ORIGIN = { lat: -26.2, lon: 28.0 };
 
-  // Fetch world TopoJSON once
-  useEffect(() => {
-    let cancelled = false;
-    fetch(TOPO_URL)
-      .then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-      .then((d)  => { if (!cancelled) setTopoData(d); })
-      .catch(()  => { if (!cancelled) setGeoError(true); });
-    return () => { cancelled = true; };
-  }, []);
-
   // Aggregate connections into unique geo dots
   const dots = useMemo(() => {
-    const appBwMap     = new Map(apps.map((a) => [a.name, a.recv + a.sent]));
-    const appConnCount = new Map();
-    connections.forEach((c) => appConnCount.set(c.app, (appConnCount.get(c.app) || 0) + 1));
-
     const geoMap = new Map();
     let unknownCount = 0;
     connections.forEach((c) => {
@@ -68,7 +51,7 @@ export function GlobalConnectionMap({ connections, apps }) {
       d.hosts.add(c.host || c.remote);
       d.protocols.add(c.protocol);
       d.count++;
-      d.bw += (appBwMap.get(c.app) || 0) / (appConnCount.get(c.app) || 1);
+      d.bw += c.recv + c.sent;
     });
     const list = [...geoMap.values()];
     if (unknownCount > 0) {
@@ -79,7 +62,7 @@ export function GlobalConnectionMap({ connections, apps }) {
       });
     }
     return list;
-  }, [connections, apps]);
+  }, [connections]);
 
   // Dominant-protocol colour for a dot
   const dotColor = (d) => {
@@ -96,7 +79,7 @@ export function GlobalConnectionMap({ connections, apps }) {
   // ── Main animation / draw loop ──────────────────────────────────
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !topoData || containerWidth < 100) return;
+    if (!canvas || containerWidth < 100) return;
 
     const dpr = window.devicePixelRatio || 1;
     canvas.width  = containerWidth * dpr;
@@ -252,7 +235,7 @@ export function GlobalConnectionMap({ connections, apps }) {
 
     animRef.current = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(animRef.current);
-  }, [topoData, dots, containerWidth, H, selected]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dots, containerWidth, H, selected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Mouse helpers ─────────────────────────────────────────────
   const toCanvasCoords = (e) => {
@@ -298,43 +281,27 @@ export function GlobalConnectionMap({ connections, apps }) {
   // ── Render ────────────────────────────────────────────────────
   return (
     <div ref={containerRef} style={{ position: "relative" }}>
-
-      {/* Loading / error states */}
-      {geoError && (
-        <div style={{ height: 260, display: "flex", alignItems: "center", justifyContent: "center", color: T.textMuted, fontSize: 12, background: T.panel, borderRadius: 8 }}>
-          Map unavailable
-        </div>
-      )}
-      {!geoError && !topoData && (
-        <div style={{ height: 260, display: "flex", alignItems: "center", justifyContent: "center", color: T.textMuted, fontSize: 12, background: T.panel, borderRadius: 8 }}>
-          Map loading...
-        </div>
-      )}
-
-      {/* Canvas (hidden until data is ready; avoids layout jump) */}
       <canvas
         ref={canvasRef}
-        style={{ width: containerWidth, height: H, borderRadius: 8, display: topoData && !geoError ? "block" : "none", cursor: "crosshair" }}
+        style={{ width: containerWidth, height: H, borderRadius: 8, display: "block", cursor: "crosshair" }}
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setTooltip(null)}
         onClick={handleClick}
       />
 
       {/* Legend */}
-      {topoData && !geoError && (
-        <div style={{ position: "absolute", top: 14, right: 14, background: "rgba(5,8,16,0.85)", border: `1px solid ${withAlpha(T.accent, 0.12)}`, borderRadius: 8, padding: "8px 12px", fontSize: 11, display: "flex", flexDirection: "column", gap: 5 }}>
-          <div style={{ fontFamily: T.fontLabel, color: T.textSecondary, letterSpacing: 1, marginBottom: 2 }}>PROTOCOL</div>
-          {[["#22c55e","HTTPS"],[T.warning,"HTTP"],["#f97316","Other TCP"]].map(([c,l]) => (
-            <div key={l} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-              <div style={{ width: 8, height: 8, borderRadius: "50%", background: c, boxShadow: `0 0 6px ${c}` }} />
-              <span style={{ color: T.textSecondary }}>{l}</span>
-            </div>
-          ))}
-          <div style={{ borderTop: `1px solid ${withAlpha(T.accent, 0.08)}`, marginTop: 4, paddingTop: 4, color: T.textSecondary }}>
-            Dot size = bandwidth<br/>Click dot to inspect
+      <div style={{ position: "absolute", top: 14, right: 14, background: "rgba(5,8,16,0.85)", border: `1px solid ${withAlpha(T.accent, 0.12)}`, borderRadius: 8, padding: "8px 12px", fontSize: 11, display: "flex", flexDirection: "column", gap: 5 }}>
+        <div style={{ fontFamily: T.fontLabel, color: T.textSecondary, letterSpacing: 1, marginBottom: 2 }}>PROTOCOL</div>
+        {[["#22c55e","HTTPS"],[T.warning,"HTTP"],["#f97316","Other TCP"]].map(([c,l]) => (
+          <div key={l} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <div style={{ width: 8, height: 8, borderRadius: "50%", background: c, boxShadow: `0 0 6px ${c}` }} />
+            <span style={{ color: T.textSecondary }}>{l}</span>
           </div>
+        ))}
+        <div style={{ borderTop: `1px solid ${withAlpha(T.accent, 0.08)}`, marginTop: 4, paddingTop: 4, color: T.textSecondary }}>
+          Dot size = bandwidth<br/>Click dot to inspect
         </div>
-      )}
+      </div>
 
       {/* Hover tooltip */}
       {tooltip && (

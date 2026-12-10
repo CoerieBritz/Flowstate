@@ -69,14 +69,13 @@ export function AppBandwidthBarsWithDrillIn({ apps, connections, blockedApps, tr
 
         // Aggregate app's connections by destination
         const appConns = connections.filter((c) => c.app === app.name);
-        const totalAppConns = appConns.length || 1;
         const destMap = new Map();
         appConns.forEach((c) => {
           const key = c.host || c.remote;
           if (!destMap.has(key)) destMap.set(key, { host: key, ip: c.remote, port: c.port, protocol: c.protocol, pid: c.pid, count: 0, bw: 0 });
           const d = destMap.get(key);
           d.count++;
-          d.bw += ((app.recv + app.sent) * (1 / totalAppConns));
+          d.bw += c.recv + c.sent;
         });
         const dests = [...destMap.values()].sort((a, b) => b.bw - a.bw);
         const maxDestBw = Math.max(...dests.map((d) => d.bw), 1);
@@ -125,11 +124,11 @@ export function AppBandwidthBarsWithDrillIn({ apps, connections, blockedApps, tr
                         ☠️ Kill
                       </button>
                     )}
-                    <button
+                    {app.name !== "unknown" && <button
                       onClick={(e) => { e.stopPropagation(); toggleBlock(app.name); }}
                       style={{ padding: "4px 10px", borderRadius: 5, border: "none", background: blockedApps?.has(app.name) ? "rgba(239,68,68,0.15)" : "rgba(34,197,94,0.15)", color: blockedApps?.has(app.name) ? T.danger : T.success, fontSize: 11, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" }}>
                       {blockedApps?.has(app.name) ? "🚫 Blocked" : "🛡️ Block"}
-                    </button>
+                    </button>}
                   </div>
                 </div>
 

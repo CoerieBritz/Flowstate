@@ -9,7 +9,7 @@ echo.
 
 cd /d "%~dp0"
 
-:: ── Pre-flight checks ────────────────────────────────────────────────────────
+:: -- Pre-flight checks --------------------------------------------------------
 
 cargo --version >nul 2>&1
 if %errorlevel% neq 0 (
@@ -35,7 +35,7 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-:: ── Check icons exist ────────────────────────────────────────────────────────
+:: -- Check icons exist --------------------------------------------------------
 if not exist "dashboard\src-tauri\icons\icon.ico" (
     echo WARNING: icons not found at dashboard\src-tauri\icons\
     echo Run the following to generate them from a PNG source image:
@@ -46,7 +46,7 @@ if not exist "dashboard\src-tauri\icons\icon.ico" (
     exit /b 1
 )
 
-:: ── STEP 1: Build Python backend with PyInstaller ───────────────────────────
+:: -- STEP 1: Build Python backend with PyInstaller ---------------------------
 echo [STEP 1/3] Building Python backend with PyInstaller...
 echo.
 call build_backend.bat
@@ -56,7 +56,7 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-:: ── STEP 2: Install npm deps ─────────────────────────────────────────────────
+:: -- STEP 2: Install npm deps -------------------------------------------------
 echo [STEP 2/3] Installing npm dependencies...
 cd dashboard
 call npm install
@@ -67,7 +67,7 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-:: ── STEP 3: Tauri release build ──────────────────────────────────────────────
+:: -- STEP 3: Tauri release build ----------------------------------------------
 echo.
 echo [STEP 3/3] Running Tauri release build ^(first run compiles Rust; ~5-15 min^)...
 echo.

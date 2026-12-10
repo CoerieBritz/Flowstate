@@ -11,11 +11,9 @@ dashboard/node_modules/
 dashboard/dist/
 
 # Data (user-specific)
-data/history.db
-data/settings.json
-data/audit.log
-data/blocklist.txt
-data/snapshots/
+data/
+# ...but not the manufacturer list that FlowState-NET needs
+!flownet/data/
 
 # Threat feeds (downloaded per user)
 soar/feeds/*.csv

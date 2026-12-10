@@ -8,7 +8,7 @@ export function ToastContainer({ toasts, onDismiss }) {
   return (
     <div style={{
       position: "fixed", top: 20, right: 20, zIndex: 9500,
-      display: "flex", flexDirection: "column", gap: 8, maxWidth: 380,
+      display: "flex", flexDirection: "column", gap: 8, maxWidth: 380, fontFamily: T.fontMono,
     }}>
       {toasts.map((t) => (
         <div key={t.id} style={{

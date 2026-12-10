@@ -8,17 +8,9 @@ export function AnalyticsSummary({ apps, connections }) {
   const active = apps.filter((a) => a.recv + a.sent > 0);
   const topApp = [...active].sort((a, b) => (b.recv + b.sent) - (a.recv + a.sent))[0];
 
-  // Compute per-host estimated bandwidth (proportional allocation from each app's totals)
   const hostBw = new Map();
-  apps.forEach((app) => {
-    const appConns = connections.filter((c) => c.app === app.name);
-    const total = appConns.length || 1;
-    const seen = new Map();
-    appConns.forEach((c) => { if (c.host) seen.set(c.host, (seen.get(c.host) || 0) + 1); });
-    seen.forEach((cnt, host) => {
-      const bw = ((app.recv + app.sent) * cnt) / total;
-      hostBw.set(host, (hostBw.get(host) || 0) + bw);
-    });
+  connections.forEach((c) => {
+    if (c.host) hostBw.set(c.host, (hostBw.get(c.host) || 0) + c.recv + c.sent);
   });
   const topHostBwEntry = [...hostBw.entries()].sort((a, b) => b[1] - a[1])[0];
 

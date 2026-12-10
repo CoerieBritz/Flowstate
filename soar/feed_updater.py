@@ -10,6 +10,9 @@ Run manually whenever you want fresh data (recommended: daily):
     python -m soar.feed_updater --list     # show status of local files
     python -m soar.feed_updater --feed feodo_c2.txt   # update one feed
 
+URLhaus needs a free abuse.ch Auth-Key (https://auth.abuse.ch/). The app reads
+it from Settings; on the command line, set the URLHAUS_AUTH_KEY variable.
+
 After updating, the running backend will use the new files the next time
 ThreatIntelEngine.load_all() is called (or on next restart).
 
@@ -23,9 +26,11 @@ avoid hammering free public infrastructure.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Optional
@@ -52,7 +57,8 @@ FEEDS: list[dict] = [
     {
         "name": "URLhaus Malware URLs",
         "filename": "urlhaus.csv",
-        "url": "https://urlhaus.abuse.ch/downloads/csv_online/",
+        # {key} = the user's Auth-Key. It is part of the URL, so never log the URL.
+        "url": "https://urlhaus-api.abuse.ch/v2/files/exports/{key}/recent.csv",
         "category": "malware",
         "description": (
             "Active malware-distribution URLs from abuse.ch URLhaus. "
@@ -104,6 +110,9 @@ def _download(url: str, dest: Path, timeout: int = _TIMEOUT) -> tuple[bool, str]
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             data = resp.read()
+        # Never replace a good feed with an error or login page
+        if not data.strip() or data.lstrip()[:1] == b"<":
+            return False, "server did not return a feed file"
         tmp.write_bytes(data)
         tmp.replace(dest)           # atomic on POSIX; best-effort on Windows
         size_kb = len(data) / 1024
@@ -123,11 +132,22 @@ def _download(url: str, dest: Path, timeout: int = _TIMEOUT) -> tuple[bool, str]
         return False, str(exc)
 
 
+def _fetch_feed(feed: dict, dest: Path, urlhaus_key: str) -> tuple[bool, str]:
+    """Download one feed, filling in the Auth-Key where its URL needs one."""
+    url = feed["url"]
+    if "{key}" in url:
+        if not urlhaus_key:
+            return False, "needs a free abuse.ch Auth-Key (add it in Settings)"
+        url = url.replace("{key}", urllib.parse.quote(urlhaus_key, safe=""))
+    return _download(url, dest)
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def update_all_feeds(
     feeds_dir: Optional[Path] = None,
     verbose: bool = True,
+    urlhaus_key: str = "",
 ) -> dict[str, dict]:
     """
     Download every configured feed into *feeds_dir*.
@@ -147,7 +167,7 @@ def update_all_feeds(
                 end="",
                 flush=True,
             )
-        ok, msg = _download(feed["url"], dest)
+        ok, msg = _fetch_feed(feed, dest, urlhaus_key)
         if verbose:
             print(("OK  " if ok else "FAIL") + f" ({msg})")
         results[feed["name"]] = {"ok": ok, "message": msg, "file": str(dest)}
@@ -163,6 +183,7 @@ def update_one_feed(
     filename: str,
     feeds_dir: Optional[Path] = None,
     verbose: bool = True,
+    urlhaus_key: str = "",
 ) -> Optional[dict]:
     """Download a single feed by filename.  Returns result dict or None if not found."""
     target = Path(feeds_dir) if feeds_dir else FEEDS_DIR
@@ -173,7 +194,7 @@ def update_one_feed(
             dest = target / feed["filename"]
             if verbose:
                 print(f"  Updating {feed['name']} … ", end="", flush=True)
-            ok, msg = _download(feed["url"], dest)
+            ok, msg = _fetch_feed(feed, dest, urlhaus_key)
             if verbose:
                 print(("OK  " if ok else "FAIL") + f" ({msg})")
             return {"ok": ok, "message": msg, "file": str(dest)}
@@ -233,6 +254,7 @@ def main() -> None:
     args = parser.parse_args()
 
     feeds_dir = Path(args.feeds_dir) if args.feeds_dir else None
+    urlhaus_key = os.environ.get("URLHAUS_AUTH_KEY", "").strip()
 
     if args.list:
         list_feeds(feeds_dir)
@@ -244,7 +266,7 @@ def main() -> None:
     print(f"  Target : {feeds_dir or FEEDS_DIR}\n")
 
     if args.feed:
-        result = update_one_feed(args.feed, feeds_dir, verbose=True)
+        result = update_one_feed(args.feed, feeds_dir, verbose=True, urlhaus_key=urlhaus_key)
         if result is None:
             known = ", ".join(f["filename"] for f in FEEDS)
             print(f"  Unknown feed filename '{args.feed}'.")
@@ -253,7 +275,7 @@ def main() -> None:
         sys.exit(0 if result["ok"] else 1)
 
     # Default: update all
-    results = update_all_feeds(feeds_dir, verbose=True)
+    results = update_all_feeds(feeds_dir, verbose=True, urlhaus_key=urlhaus_key)
     ok_count = sum(1 for r in results.values() if r["ok"])
     print(f"\n  {ok_count}/{len(FEEDS)} feeds updated successfully.")
     if ok_count < len(FEEDS):

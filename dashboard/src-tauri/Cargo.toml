@@ -1,6 +1,6 @@
 [package]
 name = "flowstate"
-version = "1.0.0"
+version = "1.4.0"
 edition = "2021"
 description = "FlowState — Local Network Monitor"
 authors = ["CoerieBritz"]

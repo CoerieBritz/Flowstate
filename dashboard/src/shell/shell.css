@@ -1,0 +1,180 @@
+/* FlowState-NET and FlowState-SOAR. Colours and fonts are the --net-* variables from theme.js. */
+
+.net {
+  display: grid; grid-template: auto auto 1fr / 236px 1fr; height: 100vh;
+  background: radial-gradient(1200px 600px at 55% 20%, #101b29 0%, var(--net-bg) 70%);
+  color: var(--net-text); font-family: var(--net-fontMono); font-size: 13px;
+}
+.net button, .net input, .net select, .net textarea { font: inherit; color: inherit; }
+.net :focus-visible { outline: 2px solid var(--net-cyan); outline-offset: 2px; }
+
+/* ── Angled corner: the border is the element, the surface is ::before ── */
+.net-cut {
+  --cut: 12px;
+  --shape: polygon(0 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%);
+  position: relative; isolation: isolate; background: var(--net-line); clip-path: var(--shape);
+}
+.net-cut::before {
+  content: ""; position: absolute; inset: 1px; z-index: -1;
+  background: var(--surface, var(--net-panel)); clip-path: var(--shape);
+}
+
+/* ── Status strip ─────────────────────────────────────────────────────── */
+.net-strip {
+  grid-column: 1 / -1; display: flex; align-items: center; gap: 28px; padding: 10px 18px;
+  border-bottom: 1px solid var(--net-line); background: var(--net-inset);
+}
+.net-brand { display: flex; align-items: center; gap: 10px; width: 200px; flex: none; }
+.net-brand b {
+  font-family: var(--net-fontLabel); font-size: 25px; font-weight: 700; letter-spacing: 1.5px; line-height: 1;
+  color: var(--net-cyan); text-shadow: 0 0 14px var(--net-cyanGlow);
+}
+.net-strip-info { line-height: 1.6; color: var(--net-textDim); min-width: 0; }
+.net-strip-info b { font-weight: 600; }
+.net-strip-right { margin-left: auto; text-align: right; }
+.net-demo {
+  padding: 4px 10px; background: var(--net-amber); color: #17100a;
+  font-family: var(--net-fontLabel); font-weight: 700; letter-spacing: 1.5px; white-space: nowrap;
+}
+
+/* ── View switch (also used in the FlowState header) ───────── */
+.view-switch { display: inline-flex; border: 1px solid #2b3c4f; border-radius: 4px; overflow: hidden; flex: none; }
+.view-switch button {
+  padding: 6px 12px; border: 0; background: transparent; color: #9fb1c4; cursor: pointer;
+  font-family: Rajdhani, "Segoe UI", sans-serif; font-size: 13px; font-weight: 700; letter-spacing: 1.2px;
+}
+.view-switch button[aria-pressed="true"] { background: rgba(79, 216, 235, 0.16); color: #4fd8eb; }
+
+/* ── Left side: nav and core engine ───────────────────────────────────── */
+.net-side { grid-row: 3; display: flex; flex-direction: column; gap: 10px; padding: 16px 14px; border-right: 1px solid var(--net-line); overflow: auto; }
+.net-nav { display: flex; flex-direction: column; gap: 9px; }
+.net-nav-item {
+  --cut: 10px; --surface: linear-gradient(180deg, #16212e, #111b27);
+  display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px 12px; border: 0; text-align: left; cursor: pointer;
+  color: var(--net-textDim);
+}
+.net-nav-item small { display: block; font-size: 11px; line-height: 1.25; color: var(--net-textFaint); }
+.net-nav-item span span { font-family: var(--net-fontLabel); font-size: 15px; font-weight: 600; letter-spacing: 0.6px; line-height: 1.15; color: var(--net-text); }
+.net-nav-item:hover { background: var(--net-textFaint); }
+.net-nav-item[aria-current="page"] {
+  background: var(--net-cyan); color: var(--net-cyan);
+  --surface: linear-gradient(90deg, rgba(79, 216, 235, 0.3), rgba(79, 216, 235, 0.1)), var(--net-panel);
+  box-shadow: inset 4px 0 0 var(--net-cyan);
+}
+.net-badge {
+  margin-left: auto; padding: 1px 7px; border-radius: 9px; background: var(--net-red); color: #17100a;
+  font-size: 11px; font-style: normal; font-weight: 700;
+}
+.net-nav-glow { filter: drop-shadow(0 0 7px var(--net-cyanGlow)); }
+.net-engine { margin-top: auto; padding: 10px 12px; }
+
+/* ── Page ─────────────────────────────────────────────────────────────── */
+.net-page { grid-row: 3; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.net-page > * { flex: none; }
+.net-row { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); }
+.net-tiles { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+
+.net-panel { min-width: 0; display: flex; flex-direction: column; }
+.net-panel > header {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 1px 1px 0;
+  padding: 8px 12px; background: var(--net-panelHead); border-bottom: 1px solid var(--net-line);
+}
+.net-panel h2 { margin: 0; font-family: var(--net-fontLabel); font-size: 15px; font-weight: 700; letter-spacing: 0.8px; }
+.net-panel > header > span { color: var(--net-textDim); font-size: 12px; text-align: right; }
+.net-panel-body { padding: 12px; flex: 1; min-width: 0; }
+
+.net-label { font-family: var(--net-fontLabel); font-size: 13px; font-weight: 600; letter-spacing: 0.8px; color: var(--net-textDim); }
+.net-value { font-size: 24px; font-weight: 700; line-height: 1.3; }
+.net-big { font-size: 17px; font-weight: 700; }
+.net-none { color: var(--net-textFaint); font-weight: 400; }
+
+.net-notice { display: flex; gap: 10px; padding: 10px 14px; border-left: 3px solid var(--tone); background: var(--net-panel); line-height: 1.55; }
+.net-notice b { color: var(--tone); }
+.net-notice span { color: var(--net-textDim); }
+
+/* ── Controls ─────────────────────────────────────────────────────────── */
+.net-form { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+.net-form label { display: grid; gap: 4px; }
+.net-form input { width: 190px; }
+.net-form input, .net-input { padding: 7px 10px; background: var(--net-inset); border: 1px solid var(--net-line); color: var(--net-text); }
+textarea.net-input { resize: vertical; line-height: 1.5; }
+.net-btn { padding: 8px 18px; border: 1px solid var(--net-cyan); background: var(--net-cyanWash); color: var(--net-cyan); font-weight: 600; cursor: pointer; }
+.net-btn.quiet { border-color: var(--net-line); background: transparent; color: var(--net-textDim); }
+.net-btn.small { padding: 4px 10px; font-size: 12px; white-space: nowrap; }
+.net-btn.tone { border-color: color-mix(in srgb, var(--tone) 55%, transparent); background: color-mix(in srgb, var(--tone) 12%, transparent); color: var(--tone); }
+.net-btn[aria-pressed="true"] { border-color: var(--net-cyan); background: var(--net-cyanWash); color: var(--net-cyan); }
+.net-btn:disabled, .net-form input:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.net-link { padding: 0; border: 0; background: none; color: var(--net-cyan); text-decoration: underline; cursor: pointer; }
+
+/* ── Dialog ───────────────────────────────────────────────────────────── */
+.net-dialog { width: min(480px, calc(100vw - 32px)); padding: 18px 20px; border: 1px solid var(--net-cyan); background: var(--net-panel); color: var(--net-text); line-height: 1.55; }
+.net-dialog::backdrop { background: rgba(4, 8, 13, 0.75); }
+.net-dialog h2 { margin: 0 0 12px; font-family: var(--net-fontLabel); font-size: 19px; letter-spacing: 0.5px; }
+.net-dialog p { color: var(--net-textDim); }
+.net-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 18px; margin: 0 0 14px; }
+.net-facts dt { color: var(--net-textDim); }
+.net-facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+/* ── Tables ───────────────────────────────────────────────────────────── */
+.net-table-wrap { overflow: auto; max-height: 420px; border: 1px solid var(--net-line); }
+.net-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.net-table th, .net-table td { padding: 6px 10px; text-align: left; white-space: nowrap; border-bottom: 1px solid var(--net-grid); border-right: 1px solid var(--net-grid); }
+.net-table th { position: sticky; top: 0; background: var(--net-panelHead); color: var(--net-textDim); font-family: var(--net-fontLabel); font-size: 13px; letter-spacing: 0.8px; }
+.net-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.net-table tbody tr:hover { background: var(--net-cyanWash); }
+
+/* ── Device cards ─────────────────────────────────────────────────────── */
+.net-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); }
+.net-card { --cut: 10px; --surface: var(--net-inset); display: block; width: 100%; border: 0; padding: 10px 12px; text-align: left; cursor: pointer; }
+.net-card.unknown { background: var(--net-amber); }
+.net-card.selected { background: var(--net-cyan); }
+.net-card dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin: 6px 0 0; font-size: 12px; }
+.net-card dt { color: var(--net-textFaint); }
+.net-card dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── Topology ─────────────────────────────────────────────────────────── */
+.net-node { cursor: pointer; }
+.net-node:focus-visible { outline: none; }
+.net-node:focus-visible circle, .net-node:focus-visible rect { stroke-width: 4; }
+.net-flow { stroke-dasharray: 2 14; animation: net-flow 1.1s linear infinite; }
+@keyframes net-flow { to { stroke-dashoffset: -16; } }
+@media (prefers-reduced-motion: reduce) { .net-flow { animation: none; } }
+
+/* ── Small coloured label ─────────────────────────────────────────────── */
+.net-tag {
+  display: inline-block; padding: 1px 7px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
+  background: color-mix(in srgb, var(--tone) 12%, transparent); color: var(--tone); font-size: 11px; font-weight: 600; white-space: nowrap;
+}
+
+/* ── Rows that open (incidents, playbooks, activity) ──────────────────── */
+.net-fold { background: var(--net-inset); border: 1px solid var(--net-line); border-left: 3px solid var(--tone, var(--net-line)); }
+.net-fold + .net-fold { margin-top: 8px; }
+.net-fold-head { display: flex; align-items: center; gap: 12px; padding: 0 12px 0 0; }
+.net-fold-head > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 0 10px 12px; border: 0; background: none; text-align: left; cursor: pointer; }
+.net-fold-head > button:first-child:hover { background: var(--net-cyanWash); }
+.net-fold-text { flex: 1; min-width: 0; }
+.net-fold-text > div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net-fold-text > div + div { color: var(--net-textFaint); font-size: 12px; }
+.net-fold-arrow { color: var(--net-textFaint); transition: transform 0.15s; }
+[aria-expanded="true"] > .net-fold-arrow { transform: rotate(90deg); }
+.net-fold-body { display: grid; gap: 14px; padding: 12px; border-top: 1px solid var(--net-line); color: var(--net-textDim); }
+.net-buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.net-columns { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.net-columns > * { min-width: 0; }
+.net-log { max-height: 200px; overflow: auto; margin: 0; padding: 0; list-style: none; font-size: 12px; }
+.net-log li { display: flex; gap: 12px; padding: 5px 10px; border-bottom: 1px solid var(--net-grid); }
+.net-log time { flex: none; color: var(--net-textFaint); }
+
+.net-bar { height: 10px; background: var(--net-grid); }
+.net-bar > div { height: 100%; background: var(--net-cyan); }
+
+/* ── Narrow windows: icons only ───────────────────────────────────────── */
+@media (max-width: 1080px) {
+  .net { grid-template-columns: 64px 1fr; }
+  .net-side { padding: 12px 8px; }
+  .net-nav-item { justify-content: center; padding: 11px 0; }
+  .net-nav-item > span, .net-nav-item > .net-badge, .net-engine { display: none; }
+  .net-row { grid-template-columns: minmax(0, 1fr); }
+  .net-strip { flex-wrap: wrap; gap: 10px 20px; }
+}

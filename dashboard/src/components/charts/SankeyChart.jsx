@@ -22,13 +22,11 @@ function buildSankeyGraph(apps, connections) {
   topApps.forEach((app) => {
     const appConns = connections.filter((c) => c.app === app.name);
     if (appConns.length === 0) return;
-    const hostCount = new Map();
-    appConns.forEach((c) => hostCount.set(c.host, (hostCount.get(c.host) || 0) + 1));
-    const totalConns = appConns.length;
-    const appBw = Math.max(1, app.recv + app.sent);
-    [...hostCount.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).forEach(([host, count]) => {
+    const hostBw = new Map();
+    appConns.forEach((c) => hostBw.set(c.host, (hostBw.get(c.host) || 0) + c.recv + c.sent));
+    [...hostBw.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).forEach(([host, bw]) => {
       const destIdx = getOrAdd(`dest:${host}`, host, "dest");
-      links.push({ source: nodeIndex.get(`app:${app.name}`), target: destIdx, value: Math.max(1, (appBw * count) / totalConns) });
+      links.push({ source: nodeIndex.get(`app:${app.name}`), target: destIdx, value: Math.max(1, bw) });
     });
   });
   return links.length > 0 ? { nodes, links } : null;

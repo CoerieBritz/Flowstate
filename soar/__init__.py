@@ -1,17 +1,19 @@
 """
-NETWATCH SOAR — Security Orchestration, Automation & Response
-=============================================================
-Phase 1: Threat Intelligence Engine
+FlowState-SOAR: threat feeds, alert correlation, playbooks and response actions.
 
-Operates exclusively in ALERT-ONLY mode.  No automated blocking,
-no remote execution, no changes to firewall rules.  Every match
-is surfaced to the operator through the dashboard for review.
+Nothing is blocked or stopped automatically. Response actions only run after
+the user confirms them in the dashboard.
 
 Package layout:
-    models.py        — Data classes (ThreatMatch, FeedInfo)
-    threat_intel.py  — ThreatIntelEngine: loads feeds, checks IPs
-    feed_updater.py  — Downloads upstream feeds into feeds/
-    feeds/           — Local copy of threat-intel feed files
+    service.py           SoarService: runs the engines below for FlowState
+    messages.py          Answers the SOAR messages of the dashboard
+    models.py            Data classes (ThreatMatch, FeedInfo)
+    threat_intel.py      Loads the feeds and checks addresses against them
+    feed_updater.py      Downloads the feeds
+    threat_intel_api.py  VirusTotal and AbuseIPDB lookups
+    correlator.py        The five correlation rules, and their incidents
+    playbooks.py         YAML playbooks; the bundled ones are in ../playbooks
+    responder.py         Block, kill, snapshot, blocklist, undo, audit log
 """
 
 from .models import ThreatMatch, FeedInfo

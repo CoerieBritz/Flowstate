@@ -16,6 +16,8 @@ Windows-native commands
 -----------------------
 Block IP    : netsh advfirewall firewall add rule …   (two rules: IN + OUT)
 Unblock IP  : netsh advfirewall firewall delete rule …
+Block app   : netsh advfirewall firewall add rule … program=<exe>  (IN + OUT)
+Unblock app : netsh advfirewall firewall delete rule …
 Kill process: taskkill /PID {pid} /F
 
 ALERT-ONLY-by-default: nothing runs without explicit confirm=True from the UI.
@@ -23,12 +25,14 @@ ALERT-ONLY-by-default: nothing runs without explicit confirm=True from the UI.
 
 from __future__ import annotations
 
+import ctypes
 import ipaddress
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -43,6 +47,7 @@ _POPEN_FLAGS: dict = ({"creationflags": 0x08000000} if _WIN32 else {})
 # ── Action names handled by ResponseEngine ────────────────────────────
 RESPONSE_ACTIONS = frozenset({
     "block_ip", "unblock_ip",
+    "block_app", "unblock_app",
     "kill_process",
     "add_blocklist", "remove_blocklist",
     "capture_snapshot",
@@ -67,6 +72,53 @@ _APP_PNAMES = frozenset({
     "netwatch.exe", "netwatch-backend.exe",
     "netwatch-backend-x86_64-pc-windows-msvc.exe",
 })
+
+# ── Firewall helpers ──────────────────────────────────────────────────
+
+def _is_admin() -> bool:
+    """True if this process may change Windows Firewall rules."""
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _netsh_rule(verb: str, *args: str) -> "tuple[bool, str]":
+    """Run ``netsh advfirewall firewall <verb> rule …``; return (ok, output)."""
+    try:
+        r = subprocess.run(
+            ["netsh", "advfirewall", "firewall", verb, "rule", *args],
+            capture_output=True, text=True, timeout=15, **_POPEN_FLAGS,
+        )
+        return r.returncode == 0, (r.stderr.strip() or r.stdout.strip() or "unknown error")
+    except Exception as exc:
+        return False, str(exc)
+
+
+# Rule names are ours, so this works in any Windows language
+_IP_RULE_RE = re.compile(r"(?:FlowState|Netwatch) Block (?:OUT|IN) (\S+)\s*$")
+
+
+def _ips_blocked_in_firewall() -> "set[str]":
+    """IPs that have a FlowState block rule in Windows Firewall."""
+    ok, out = _netsh_rule("show", "name=all")
+    found = (_IP_RULE_RE.search(line) for line in out.splitlines()) if ok else ()
+    return {m.group(1) for m in found if m and not _validate_removal_target(m.group(1))}
+
+
+def _app_rule_name(direction: str, name: str) -> str:
+    return f"FlowState Block App {direction.upper()} {name}"
+
+
+def _running_exe_paths(name: str) -> "set[str]":
+    """Executable paths of every running process called *name*."""
+    import psutil
+    paths: set[str] = set()
+    for p in psutil.process_iter(["name", "exe"]):
+        if (p.info["name"] or "").lower() == name.lower() and p.info["exe"]:
+            paths.add(p.info["exe"])
+    return paths
+
 
 # ── IP validation helpers ─────────────────────────────────────────────
 
@@ -182,15 +234,25 @@ class ResponseEngine:
         self._blocklist_path = data_dir / "blocklist.txt"
         self._audit_log_path = data_dir / "audit.log"
         self._snapshots_dir  = data_dir / "snapshots"
+        self._blocked_apps_path = data_dir / "blocked_apps.json"
         self._data_dir.mkdir(parents=True, exist_ok=True)
         self._snapshots_dir.mkdir(parents=True, exist_ok=True)
 
         self._audit_log: list[dict] = []        # newest first
         self._undo_stack: list[UndoEntry] = []  # newest first
-        self._blocked_ips: set[str] = set()     # IPs blocked this session
+        self._blocked_ips: set[str] = set()     # IPs blocked in Windows Firewall
+        self._unblocked_ips: set[str] = set()   # unblocked since startup
         self._blocklist: list[str] = []         # persistent blocklist.txt
+        # Apps blocked in Windows Firewall: process name → exe paths
+        self._blocked_apps: dict[str, list[str]] = {}
+        # Paths of apps unblocked this session, so undo works if they have exited
+        self._unblocked_paths: dict[str, list[str]] = {}
 
         self._load_blocklist()
+        self._load_blocked_apps()
+        # Listing every firewall rule can take a while: don't delay startup
+        threading.Thread(target=self._find_blocked_ips, daemon=True,
+                         name="blocked-ips").start()
         self._load_audit_log()
         print(f"[RESP] ResponseEngine ready — {len(self._blocklist)} blocklist entries")
 
@@ -215,6 +277,8 @@ class ResponseEngine:
         dispatch = {
             "block_ip":         lambda: self._block_ip(cmd.get("ip", "")),
             "unblock_ip":       lambda: self._unblock_ip(cmd.get("ip", "")),
+            "block_app":        lambda: self._block_app(str(cmd.get("name", ""))),
+            "unblock_app":      lambda: self._unblock_app(str(cmd.get("name", ""))),
             "kill_process":     lambda: self._kill_process(
                                     int(cmd.get("pid", 0)),
                                     str(cmd.get("name", "unknown"))),
@@ -298,21 +362,11 @@ class ResponseEngine:
         # Try both current "FlowState Block" and legacy "Netwatch Block" rule names
         for direction in ("OUT", "IN"):
             for prefix in ("FlowState Block", "Netwatch Block"):
-                rule_name = f"{prefix} {direction} {ip}"
-                try:
-                    r = subprocess.run(
-                        ["netsh", "advfirewall", "firewall", "delete", "rule",
-                         f"name={rule_name}"],
-                        capture_output=True, text=True, timeout=15, **_POPEN_FLAGS,
-                    )
-                    # netsh may return 0 even when no rule matched; check stdout
-                    out = r.stdout.strip()
-                    if r.returncode != 0 and "No rules match" not in out:
-                        errors.append(
-                            f"{direction}/{prefix}: {r.stderr.strip() or out or 'error'}"
-                        )
-                except Exception as exc:
-                    errors.append(f"{direction}/{prefix}: {exc}")
+                rule = f"name={prefix} {direction} {ip}"
+                ok, out = _netsh_rule("delete", rule)
+                # Deleting fails if there is no such rule, which is fine.
+                if not ok and _netsh_rule("show", rule)[0]:
+                    errors.append(f"{direction}: {out}")
 
         success = len(errors) == 0
         details = (
@@ -320,10 +374,11 @@ class ResponseEngine:
             if success else
             "Partial failure — " + "; ".join(errors)
         )
-        self._blocked_ips.discard(ip)
 
         undo_id: Optional[str] = None
         if success:
+            self._unblocked_ips.add(ip)
+            self._blocked_ips.discard(ip)
             e = UndoEntry(
                 id=str(uuid.uuid4())[:8],
                 description=f"Re-block IP {ip}",
@@ -339,6 +394,99 @@ class ResponseEngine:
             "details": details, "reversible": True, "undo_id": undo_id,
             "error": None if success else "; ".join(errors),
         }
+
+    # ── Action: block app ─────────────────────────────────────────────
+
+    def _block_app(self, name: str) -> dict:
+        def reject(error: str) -> dict:
+            return {"success": False, "action": "block_app", "target": name, "error": error}
+
+        if not name or name.lower() == "unknown":
+            return reject("No application name provided")
+        if name.lower() in _CRITICAL_PNAMES:
+            return reject(f"'{name}' is a critical Windows process and cannot be blocked")
+        if name.lower() in _APP_PNAMES:
+            return reject(f"'{name}' is the FlowState app and cannot be blocked")
+        if name in self._blocked_apps:
+            return reject(f"{name} is already blocked")
+        if not _is_admin():
+            return reject("Blocking an app needs administrator rights. "
+                          "Restart FlowState as administrator and try again.")
+
+        paths = sorted(_running_exe_paths(name) | set(self._unblocked_paths.get(name, [])))
+        if not paths:
+            return reject(f"Could not find the program file for {name}. Is it still running?")
+
+        error = ""
+        for path in paths:
+            for direction in ("out", "in"):
+                ok, out = _netsh_rule(
+                    "add", f"name={_app_rule_name(direction, name)}", f"dir={direction}",
+                    "action=block", f"program={path}", "enable=yes", "profile=any",
+                )
+                if not ok:
+                    error = f"{direction.upper()}: {out}"
+                    break
+            if error:
+                break
+
+        if error:
+            # All or nothing: don't leave an app half blocked
+            for direction in ("out", "in"):
+                _netsh_rule("delete", f"name={_app_rule_name(direction, name)}")
+            details = f"Could not add firewall rules — {error}"
+            self._log("block_app", name, False, details, reversible=True)
+            return reject(details)
+
+        self._blocked_apps[name] = paths
+        self._save_blocked_apps()
+        e = UndoEntry(
+            id=str(uuid.uuid4())[:8],
+            description=f"Unblock {name}",
+            undo_action="unblock_app",
+            undo_params={"name": name},
+        )
+        self._push_undo(e)
+        details = f"Firewall rules added for {', '.join(paths)}"
+        self._log("block_app", name, True, details, reversible=True, undo_id=e.id)
+        return {"success": True, "action": "block_app", "target": name,
+                "details": f"{name} is blocked from the network",
+                "reversible": True, "undo_id": e.id}
+
+    # ── Action: unblock app ───────────────────────────────────────────
+
+    def _unblock_app(self, name: str) -> dict:
+        def reject(error: str) -> dict:
+            return {"success": False, "action": "unblock_app", "target": name, "error": error}
+
+        if name not in self._blocked_apps:
+            return reject(f"{name or 'This app'} is not blocked")
+        if not _is_admin():
+            return reject("Unblocking an app needs administrator rights. "
+                          "Restart FlowState as administrator and try again.")
+
+        for direction in ("out", "in"):
+            rule = f"name={_app_rule_name(direction, name)}"
+            ok, out = _netsh_rule("delete", rule)
+            # Deleting fails if the rule is already gone, which is fine.
+            if not ok and _netsh_rule("show", rule)[0]:
+                details = f"Could not remove firewall rule — {direction.upper()}: {out}"
+                self._log("unblock_app", name, False, details, reversible=True)
+                return reject(details)
+
+        self._unblocked_paths[name] = self._blocked_apps.pop(name)
+        self._save_blocked_apps()
+        e = UndoEntry(
+            id=str(uuid.uuid4())[:8],
+            description=f"Block {name} again",
+            undo_action="block_app",
+            undo_params={"name": name},
+        )
+        self._push_undo(e)
+        details = f"{name} can use the network again"
+        self._log("unblock_app", name, True, details, reversible=True, undo_id=e.id)
+        return {"success": True, "action": "unblock_app", "target": name,
+                "details": details, "reversible": True, "undo_id": e.id}
 
     # ── Action: kill process ──────────────────────────────────────────
 
@@ -565,6 +713,34 @@ class ResponseEngine:
                 if line and not line.startswith("#"):
                     self._blocklist.append(line)
 
+    def _find_blocked_ips(self) -> None:
+        """Pick up IP blocks from earlier runs: the firewall is the record."""
+        found = _ips_blocked_in_firewall() - self._unblocked_ips
+        self._blocked_ips |= found
+        if found:
+            print(f"[RESP] {len(found)} IP block(s) active in Windows Firewall")
+
+    def _load_blocked_apps(self) -> None:
+        """Load blocked apps, keeping only those whose firewall rule still exists."""
+        try:
+            saved = json.loads(self._blocked_apps_path.read_text(encoding="utf-8"))
+            saved = {str(n): [str(p) for p in paths] for n, paths in saved.items()}
+        except FileNotFoundError:
+            return
+        except Exception as exc:
+            print(f"[RESP] Could not read {self._blocked_apps_path.name}: {exc}")
+            return
+        for name, paths in saved.items():
+            if any(_netsh_rule("show", f"name={_app_rule_name(d, name)}")[0]
+                   for d in ("out", "in")):
+                self._blocked_apps[name] = paths
+            else:
+                print(f"[RESP] {name}: firewall rule no longer exists — not blocked")
+
+    def _save_blocked_apps(self) -> None:
+        self._blocked_apps_path.write_text(
+            json.dumps(self._blocked_apps, indent=2), encoding="utf-8")
+
     def _save_blocklist(self) -> None:
         self._blocklist_path.parent.mkdir(parents=True, exist_ok=True)
         with open(self._blocklist_path, "w", encoding="utf-8") as fh:
@@ -633,8 +809,12 @@ class ResponseEngine:
         return list(self._blocklist)
 
     def get_blocked_ips(self) -> list[str]:
-        """Session-level IPs currently blocked via netsh."""
-        return sorted(self._blocked_ips)
+        """IPs currently blocked in Windows Firewall."""
+        return sorted(self._blocked_ips.copy())
+
+    def get_blocked_apps(self) -> list[str]:
+        """Names of apps currently blocked in Windows Firewall."""
+        return list(self._blocked_apps)
 
     def get_undo_stack(self) -> list[dict]:
         return [e.to_dict() for e in self._undo_stack]

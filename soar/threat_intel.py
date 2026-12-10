@@ -54,7 +54,7 @@ FEED_DEFS: list[FeedInfo] = [
     FeedInfo(
         name="URLhaus Malware",
         filename="urlhaus.csv",
-        url="https://urlhaus.abuse.ch/downloads/csv_online/",
+        url="https://urlhaus.abuse.ch/api/",
         category="malware",
         severity="high",
         description="Active malware distribution hosts tracked by abuse.ch URLhaus",
@@ -76,6 +76,12 @@ FEED_DEFS: list[FeedInfo] = [
         description="Spamhaus Don't Route Or Peer — hijacked / spam-operated netblocks (CIDR)",
     ),
 ]
+
+# URLhaus writes its header row as a "#" comment, so the columns are named here.
+_URLHAUS_COLUMNS = (
+    "id", "dateadded", "url", "url_status", "last_online",
+    "threat", "tags", "urlhaus_link", "reporter",
+)
 
 # ── Compiled patterns ─────────────────────────────────────────────────────────
 
@@ -327,15 +333,17 @@ class ThreatIntelEngine:
         """
         URLhaus CSV format:
             # comment lines …
-            id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter
+            # id,dateadded,url,url_status,last_online,threat,tags,urlhaus_link,reporter
             "123","2024-01-01 00:00:00","http://1.2.3.4/evil.exe","online",…
 
         We extract bare IPs from the URL column; hostname-based entries are
-        skipped (they cannot be reverse-mapped to an IP at load time).
+        skipped (they cannot be reverse-mapped to an IP at load time), and so
+        are URLs already marked offline.
         """
         count = 0
+        seen: set[str] = set()
         with open(path, encoding="utf-8", errors="replace", newline="") as fh:
-            # Collect non-comment lines for csv.DictReader
+            # Collect non-comment lines for the CSV reader
             data_lines: list[str] = [
                 line for line in fh if not line.startswith("#")
             ]
@@ -343,11 +351,10 @@ class ThreatIntelEngine:
         if not data_lines:
             return 0
 
-        reader = csv.DictReader(data_lines)
+        reader = csv.DictReader(data_lines, fieldnames=_URLHAUS_COLUMNS)
         for row in reader:
-            # Column name may have stray quotes depending on the CSV variant
-            url = row.get("url") or row.get('"url"') or ""
-            if not url:
+            url = row.get("url") or ""
+            if not url or row.get("url_status") == "offline":
                 continue
 
             ip_m = _URL_IP_RE.search(url)
@@ -361,6 +368,9 @@ class ThreatIntelEngine:
             tags_raw = (row.get("tags") or "").strip()
             tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
 
+            if ip not in seen:      # one host often serves many URLs
+                seen.add(ip)
+                count += 1
             self._exact[ip] = ThreatMatch(
                 ip=ip,
                 feed_name=feed.name,
@@ -369,6 +379,5 @@ class ThreatIntelEngine:
                 description=f"{threat_type} distribution host",
                 tags=tags,
             )
-            count += 1
 
         return count

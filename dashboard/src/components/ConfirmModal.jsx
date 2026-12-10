@@ -6,6 +6,8 @@ import { T, withAlpha } from "../lib/theme";
 const ACTION_META = {
   block_ip:         { icon: "🚫", label: "Block IP",              dangerous: false },
   unblock_ip:       { icon: "✅", label: "Unblock IP",            dangerous: false },
+  block_app:        { icon: "🚫", label: "Block App",             dangerous: false },
+  unblock_app:      { icon: "✅", label: "Unblock App",           dangerous: false },
   kill_process:     { icon: "☠️", label: "Kill Process",          dangerous: true  },
   add_blocklist:    { icon: "📋", label: "Add to Blocklist",       dangerous: false },
   remove_blocklist: { icon: "🗑️", label: "Remove from Blocklist", dangerous: false },
@@ -73,7 +75,7 @@ export function ConfirmModal({ pending, onConfirm, onCancel }) {
           color: isDangerous ? "#fca5a5" : T.textSecondary,
         }}>
           <span>{isDangerous ? "⚠️" : "ℹ️"}</span>
-          <span>{isDangerous ? "This action cannot be undone." : "This action is reversible via the Audit Log."}</span>
+          <span>{isDangerous ? "This action cannot be undone." : "This action is reversible: see Response Actions in FlowState-SOAR."}</span>
         </div>
 
         {/* Buttons */}

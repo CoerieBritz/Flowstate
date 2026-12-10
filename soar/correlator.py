@@ -9,13 +9,14 @@ Rules
 -----
 R1  Same process + same destination within 5 min  → LOW   (group)
 R2  Same process + ≥2 threat-flagged IPs in 10 min → HIGH
-R3  ≥2 processes + same destination in 15 min      → CRITICAL
+R3  ≥2 processes + same threat-flagged IP, 15 min  → CRITICAL
 R4  Bandwidth ≥ 2× rolling 1-hr average            → MEDIUM
 R5  New process + first outbound connection         → LOW
 """
 
 from __future__ import annotations
 
+import ipaddress
 import time
 import uuid
 from collections import defaultdict, deque
@@ -30,6 +31,28 @@ def _fmt_bw(b: float) -> str:
     if b < 1024:        return f"{b:.0f} B/s"
     if b < 1_048_576:   return f"{b/1024:.1f} KB/s"
     return f"{b/1_048_576:.1f} MB/s"
+
+
+MAX_ALERTS_KEPT = 50            # newest alerts kept inside one incident
+MAX_RESOLVED_KEPT = 50          # newest resolved incidents kept
+MAX_INCIDENT_AGE = 30 * 86400   # forget incidents with no activity for this long
+
+
+def expired_incidents(incidents: "list[tuple[str, str, float]]", now: float) -> "set[str]":
+    """
+    IDs to forget, given (id, status, updated_at) of every incident: those
+    idle for too long, and all but the newest resolved ones.
+    """
+    old = {i for i, _, updated in incidents if now - updated > MAX_INCIDENT_AGE}
+    resolved = sorted((u, i) for i, status, u in incidents if status == "RESOLVED")
+    return old | {i for _, i in resolved[:-MAX_RESOLVED_KEPT]}
+
+
+def _is_loopback(ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(ip).is_loopback
+    except ValueError:
+        return False
 
 
 # ── Recommended-action templates (keyed by rule) ──────────────────────
@@ -47,9 +70,9 @@ _ACTIONS: dict[str, list[str]] = {
         "Review threat-intel details for each flagged destination below",
     ],
     "R3": [
-        "Multiple processes are contacting {destination} — possible coordinated exfiltration",
+        "Multiple processes are contacting threat-listed {destination} — possible coordinated exfiltration",
         "Involved processes: {processes}",
-        "Determine whether {destination} is a legitimate shared CDN or suspicious host",
+        "Review the threat-intel details for {destination}",
         "Consider blocking outbound access to {destination} during investigation",
     ],
     "R4": [
@@ -93,11 +116,14 @@ class Incident:
         self.updated_at = time.time()
         self.processes: set[str] = set()
         self.ips: set[str] = set()
+        self.alert_count = 0
 
     # ── helpers ──────────────────────────────────────────────────────
 
     def add_alert(self, alert: dict) -> None:
         self.alerts.append(alert)
+        del self.alerts[:-MAX_ALERTS_KEPT]
+        self.alert_count += 1
         self.updated_at = time.time()
         if p := alert.get("process"):
             self.processes.add(p)
@@ -117,8 +143,18 @@ class Incident:
             "updated_at":          self.updated_at,
             "processes":           sorted(self.processes),
             "ips":                 sorted(self.ips),
-            "alert_count":         len(self.alerts),
+            "alert_count":         self.alert_count,
         }
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Incident":
+        inc = cls(title=d["title"], severity=d["severity"], rule=d["rule"],
+                  recommended_actions=list(d["recommended_actions"]))
+        inc.id, inc.status = d["id"], d["status"]
+        inc.alerts, inc.alert_count = list(d["alerts"]), d["alert_count"]
+        inc.created_at, inc.updated_at = d["created_at"], d["updated_at"]
+        inc.processes, inc.ips = set(d["processes"]), set(d["ips"])
+        return inc
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -152,7 +188,7 @@ class IncidentCorrelator:
     R4_MIN_SAMPLES = 30      # need ≥30 historical samples before R4 fires
     R4_COOLDOWN    = 120     # seconds between successive R4 alerts for same process
 
-    def __init__(self) -> None:
+    def __init__(self, known_processes: "set[str] | None" = None) -> None:
         # (proc, dest) → deque of minute-bucket timestamps (for R1, R3)
         #   We record at most one entry per (proc, dest) per 60-second bucket.
         self._conn_obs: dict[tuple[str, str], deque[float]] = defaultdict(deque)
@@ -168,7 +204,7 @@ class IncidentCorrelator:
         self._r4_last_alert: dict[str, float] = {}
 
         # Known processes (for R5)
-        self._known_procs: set[str] = set()
+        self._known_procs: set[str] = set(known_processes or ())
 
         # Active / resolved incidents
         self._incidents: dict[str, Incident] = {}
@@ -210,6 +246,8 @@ class IncidentCorrelator:
             dest = conn.get("remote", "")
             port = conn.get("port", 0)
             if not dest or proc in ("unknown", ""):
+                continue
+            if _is_loopback(dest):      # programs talking to each other on this PC
                 continue
 
             pair = (proc, dest)
@@ -275,6 +313,26 @@ class IncidentCorrelator:
                     del self._incident_keys[k]
             return True
         return False
+
+    # ── Saving and restoring ──────────────────────────────────────────
+
+    def export_incidents(self) -> list[dict]:
+        """Everything needed to restore the incidents after a restart."""
+        for gone in expired_incidents(
+            [(i.id, i.status, i.updated_at) for i in self._incidents.values()], time.time()
+        ):
+            del self._incidents[gone]
+        self._incident_keys = {
+            k: i for k, i in self._incident_keys.items() if i in self._incidents}
+        keys = {i: list(k) for k, i in self._incident_keys.items()}
+        return [{**inc.to_dict(), "key": keys.get(inc.id)} for inc in self._incidents.values()]
+
+    def import_incidents(self, saved: list[dict]) -> None:
+        for d in saved:
+            inc = Incident.from_dict(d)
+            self._incidents[inc.id] = inc
+            if d.get("key"):
+                self._incident_keys[tuple(d["key"])] = inc.id
 
     # ── Internal helpers ──────────────────────────────────────────────
 
@@ -424,17 +482,24 @@ class IncidentCorrelator:
                 inc.add_alert(alert)
 
     # ── Rule 3 ────────────────────────────────────────────────────────
-    # ≥R3_PROC_MIN distinct processes connecting to the same destination
-    # within WINDOW_R3 → CRITICAL.
+    # ≥R3_PROC_MIN distinct processes connecting to the same threat-flagged
+    # destination within WINDOW_R3 → CRITICAL.  The threat match is required:
+    # several programs sharing a CDN or cloud address is normal traffic.
 
     def _rule3(self, now: float, connections: list[dict]) -> None:
         cutoff = now - self.WINDOW_R3
+
+        flagged = {
+            tip for dq in self._threat_obs.values() for ts, tip in dq if ts >= cutoff
+        }
+        if not flagged:
+            return
 
         # dest → set of processes seen in window
         dest_procs: dict[str, set[str]] = defaultdict(set)
         dest_host: dict[str, str] = {}
         for (proc, dest), dq in self._conn_obs.items():
-            if any(t >= cutoff for t in dq):
+            if dest in flagged and any(t >= cutoff for t in dq):
                 dest_procs[dest].add(proc)
 
         # Also grab hostnames from latest connections
@@ -456,7 +521,7 @@ class IncidentCorrelator:
             ]
             inc = self._get_or_create(
                 "R3", key,
-                title=f"Multi-process fan-out: {len(procs)} processes → {host}",
+                title=f"{len(procs)} processes contacted threat-listed {host}",
                 severity="CRITICAL",
                 actions=actions,
             )

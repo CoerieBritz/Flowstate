@@ -36,6 +36,7 @@ py -m PyInstaller ^
     --name flowstate-backend ^
     --add-data "soar;soar" ^
     --add-data "playbooks;playbooks" ^
+    --add-data "flownet\data;flownet\data" ^
     --hidden-import=websockets ^
     --hidden-import=websockets.legacy ^
     --hidden-import=websockets.legacy.server ^
@@ -66,6 +67,19 @@ if %errorlevel% neq 0 (
     echo ERROR: Failed to copy to sidecar directory.
     pause
     exit /b 1
+)
+
+:: Tauri does not always refresh its own copy next to flowstate.exe, which
+:: would leave an old backend running from the build folder.
+for %%D in (debug release) do (
+    if exist "dashboard\src-tauri\target\%%D\flowstate-backend.exe" (
+        copy /y "dist\flowstate-backend.exe" "dashboard\src-tauri\target\%%D\flowstate-backend.exe"
+        if errorlevel 1 (
+            echo ERROR: Could not update target\%%D. Is FlowState still running?
+            pause
+            exit /b 1
+        )
+    )
 )
 
 echo.

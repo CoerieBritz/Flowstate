@@ -60,7 +60,8 @@ function niceScale(maxVal, ticks = 4) {
 const two = (n) => String(n).padStart(2, "0");
 const hhmmss = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`; };
 
-export function TrafficGraph({ history, width, height }) {
+/** emptyText is shown until the first sample arrives. */
+export function TrafficGraph({ history, width, height, emptyText = "Waiting for data…" }) {
   const canvasRef = useRef(null);
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -89,7 +90,7 @@ export function TrafficGraph({ history, width, height }) {
       ctx.fillStyle = T.textMuted;
       ctx.font = font;
       ctx.textAlign = "center";
-      ctx.fillText("Waiting for data…", x0 + gW / 2, y0 + gH / 2);
+      ctx.fillText(emptyText, x0 + gW / 2, y0 + gH / 2);
       return;
     }
 
@@ -160,7 +161,7 @@ export function TrafficGraph({ history, width, height }) {
 
     drawSeries("recv", T.download, 0.38);
     drawSeries("sent", T.upload, 0.30);
-  }, [history, width, height]);
+  }, [history, width, height, emptyText]);
 
   return <canvas ref={canvasRef} style={{ width, height, borderRadius: 8, display: "block" }} />;
 }

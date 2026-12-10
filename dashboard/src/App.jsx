@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import {
   LineChart, Line, BarChart, Bar, AreaChart, Area,
   XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -15,25 +15,33 @@ import { useContainerWidth } from "./hooks/useContainerWidth";
 import { getAppIcon } from "./lib/format";
 import { groupOfTab } from "./lib/nav";
 import { T } from "./lib/theme";
-import { getWsToken, WS_URL } from "./lib/ws";
-import { AlertsTab } from "./tabs/AlertsTab";
+import { connectionProblem, getWsToken, WS_URL } from "./lib/ws";
 import { AnalyticsTab } from "./tabs/AnalyticsTab";
-import { AuditLogTab } from "./tabs/AuditTab";
 import { ConnectionsTab } from "./tabs/ConnectionsTab";
 import { FirewallTab } from "./tabs/FirewallTab";
-import { IncidentsTab } from "./tabs/IncidentsTab";
+import { NetApp } from "./net/NetApp";
+import { useNet } from "./net/useNet";
+import { SoarApp } from "./soar/SoarApp";
+import { HistoryTab } from "./tabs/HistoryTab";
 import { MapTab } from "./tabs/MapTab";
-import { PlaybooksTab } from "./tabs/PlaybooksTab";
 import { SettingsTab } from "./tabs/SettingsTab";
 import { TrafficTab } from "./tabs/TrafficTab";
 
 // ════════════════════════════════════════════════════════════════════
 // MAIN APP
 // ════════════════════════════════════════════════════════════════════
+const VIEW_KEY = "flowstate.view";
+const VIEWS = ["flowstate", "net", "soar"];
+function savedView() {
+  try { return VIEWS.find((v) => v === localStorage.getItem(VIEW_KEY)) ?? "flowstate"; } catch { return "flowstate"; }
+}
+
 export default function NetMonitor() {
+  const [view, setView] = useState(savedView);              // one of VIEWS
+  const [soarPage, setSoarPage] = useState("alerts");        // see soar/SoarApp.jsx
   const [tab, setTab] = useState("graph");
   // Last-opened sub-tab per nav group, so returning to a group restores it.
-  const [lastTabByGroup, setLastTabByGroup] = useState({ monitor: "graph", network: "map", soar: "alerts" });
+  const [lastTabByGroup, setLastTabByGroup] = useState({ monitor: "graph", network: "map" });
   const [history, setHistory] = useState([]);               // { sent, recv, time }
   const [apps, setApps] = useState([]);
   const [appHistory, setAppHistory] = useState({});         // 300 s per-app recv history
@@ -61,19 +69,24 @@ export default function NetMonitor() {
   const [dryRunResults, setDryRunResults]       = useState({});         // name → {results, ts}
   const [dryRunLoading, setDryRunLoading]       = useState(null);       // pb name being tested
   const [settings, setSettings]           = useState({
-    threat_intel: { virustotal_api_key: "", abuseipdb_api_key: "", auto_lookup_flagged: true, cache_ttl_hours: 24 },
+    threat_intel: { virustotal_api_key: "", abuseipdb_api_key: "", urlhaus_auth_key: "", auto_lookup_flagged: true, cache_ttl_hours: 24 },
     alerts:       { bandwidth_threshold_mb: 100, poll_interval_seconds: 1 },
     display:      { max_connections_shown: 100, max_apps_shown: 30 },
   });
-  const [newBlocklistIp, setNewBlocklistIp] = useState("");
   const [searchFilter, setSearchFilter] = useState("");
   const [selectedApp, setSelectedApp] = useState(null);
-  const [askToConnect, setAskToConnect] = useState(false);
+  const [feedsUpdating, setFeedsUpdating] = useState(false);
+  const [historyResult, setHistoryResult] = useState(null);   // answer to the last History query
+  const [measured, setMeasured] = useState(null);   // per-app traffic: real (true) or estimated (false)
   const [wsStatus, setWsStatus] = useState("connecting");
   const [gateway, setGateway] = useState("");
   const [localIp, setLocalIp] = useState("");
   const [lanDevices, setLanDevices] = useState([]);
   const wsRef = useRef(null);
+  const send = useCallback((message) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) wsRef.current.send(JSON.stringify(message));
+  }, []);
+  const [net, receiveNet] = useNet({ send, wsStatus, active: view === "net" });
   const graphContainerRef = useRef(null);
   const graphWidth = useContainerWidth(graphContainerRef, 760);
 
@@ -111,11 +124,17 @@ export default function NetMonitor() {
 
         // ── Action results (targeted responses, not poll broadcasts) ──
         if (data.type === "action_result") {
+          if (data.action === "refresh_feeds") setFeedsUpdating(false);
           if (data.success) {
             addToast("success", data.details || `${data.action} completed`);
           } else {
             addToast("error", data.error || `${data.action} failed`);
           }
+          return;
+        }
+
+        if (data.type === "history_result") {
+          setHistoryResult(data);
           return;
         }
 
@@ -147,14 +166,25 @@ export default function NetMonitor() {
           return;
         }
 
+        if (data.type?.startsWith("net_")) {
+          receiveNet(data);
+          return;
+        }
+
+        // Only poll frames have no type. Anything else isn't meant for this code.
+        if (data.type) return;
+
         const liveApps = data.apps.map((app) => ({ ...app, icon: getAppIcon(app.name) }));
         setApps(liveApps);
-        setBlockedApps(new Set(liveApps.filter((a) => a.blocked).map((a) => a.name)));
+        setBlockedApps(new Set(data.blocked_apps || []));
         setTotalSent((p) => p + (data.total_sent || 0));
         setTotalRecv((p) => p + (data.total_recv || 0));
 
-        // Rolling 2-min history for the graph
-        setHistory(prev => [...prev.slice(-119), {recv: data.total_recv, sent: data.total_sent, time: Date.now()}]);
+        setMeasured(data.bandwidth_measured);
+
+        // Rolling 2-min history for the graph, in bytes per second
+        const secs = data.interval || 1;
+        setHistory(prev => [...prev.slice(-119), {recv: data.total_recv / secs, sent: data.total_sent / secs, time: Date.now()}]);
 
         // Per-app history: keep 300 samples (5 min at 1 Hz)
         setAppHistory((prev) => {
@@ -194,6 +224,7 @@ export default function NetMonitor() {
       };
 
       ws.onclose = (ev) => {
+        receiveNet({ type: "net_closed" });
         if (dead) return;
         if (ev.code === 4401) {
           // Wrong/missing token: retrying cannot succeed, so stop reconnecting.
@@ -202,6 +233,7 @@ export default function NetMonitor() {
           return;
         }
         setWsStatus("disconnected");
+        setFeedsUpdating(false);
         reconnectTimer = setTimeout(connect, 3000);
       };
       ws.onerror = () => ws.close();
@@ -209,13 +241,20 @@ export default function NetMonitor() {
 
     connect();
     return () => { dead = true; clearTimeout(reconnectTimer); if (ws) ws.close(); };
-  }, []);
+  }, [receiveNet]);   // never changes, so this still runs once
 
+  // Opens the confirmation modal. The button only changes once the backend
+  // reports the app as blocked, i.e. once the firewall rules really exist.
   const toggleBlock = (name) => {
-    const isBlocked = blockedApps.has(name);
-    if (wsRef.current?.readyState === WebSocket.OPEN)
-      wsRef.current.send(JSON.stringify({ action: isBlocked ? "unblock" : "block", app: name }));
-    setBlockedApps((prev) => { const n = new Set(prev); isBlocked ? n.delete(name) : n.add(name); return n; });
+    if (blockedApps.has(name)) {
+      triggerAction("unblock_app", { name }, `Unblock ${name}`,
+        `Remove the Windows Firewall rules that block ${name}.`,
+        `netsh advfirewall firewall delete rule name="FlowState Block App OUT ${name}"`);
+    } else {
+      triggerAction("block_app", { name }, `Block ${name}`,
+        `Add Windows Firewall rules that block all network traffic for ${name}. Needs administrator rights.`,
+        `netsh advfirewall firewall add rule name="FlowState Block App OUT ${name}" dir=out action=block program=<path to ${name}>`);
+    }
   };
 
   const acknowledgeIncident = (id) => {
@@ -267,7 +306,13 @@ export default function NetMonitor() {
 
   const refreshFeeds = () => {
     if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+    setFeedsUpdating(true);
     wsRef.current.send(JSON.stringify({ action: "refresh_feeds" }));
+  };
+
+  const requestHistory = (query) => {
+    if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(JSON.stringify({ action: "get_history", ...query }));
   };
 
   // Phase 4 — send a manual IP lookup request to the backend
@@ -321,24 +366,54 @@ export default function NetMonitor() {
     if (g) setLastTabByGroup((prev) => ({ ...prev, [g]: id }));
   };
   const selectGroup = (g) => setTab(lastTabByGroup[g]);
-  const navCounts = {
-    alerts:        alerts.filter((a) => a.severity !== "info").length,
-    incidents:     openIncidentCount,
-    playbooks:     playbooks.length,
-    audit:         auditLog.length,
-    openIncidents: openIncidentCount,
+  const selectView = (v) => {
+    setView(v);
+    try { localStorage.setItem(VIEW_KEY, v); } catch { /* remembered for this session only */ }
   };
+  const openSoar = (page) => {
+    setSoarPage(page);
+    selectView("soar");
+  };
+
+  // The socket and its state live in this component, so switching views
+  // never reconnects or loses the traffic history.
+  if (view === "net") {
+    return (
+      <>
+        <NetApp net={net} wsStatus={wsStatus} onView={selectView} settings={settings} onSaveSettings={saveSettings} />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        <GlobalStyles />
+      </>
+    );
+  }
+
+  if (view === "soar") {
+    const soar = {
+      alerts, incidents, apps, playbooks, playbookActivity, dryRunResults, dryRunLoading,
+      auditLog, undoStack, blocklist, blockedIps, soarStats, feedsUpdating, settings,
+      acknowledgeIncident, resolveIncident, triggerAction, saveSettings, refreshFeeds,
+      togglePlaybook, dryRunPlaybook, savePlaybook, deletePlaybook, reloadPlaybooks,
+    };
+    return (
+      <div style={{ fontFamily: T.fontMono, color: T.text }}>
+        <SoarApp soar={soar} wsStatus={wsStatus} onView={selectView} page={soarPage} onPage={setSoarPage} />
+        <ConfirmModal pending={pendingAction} onConfirm={confirmAction} onCancel={cancelAction} />
+        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        <GlobalStyles />
+      </div>
+    );
+  }
 
   return (
     <div style={{ fontFamily: T.fontMono, background: T.bg, color: T.text, height: "100vh", display: "flex", flexDirection: "column" }}>
 
       {/* ── HEADER ────────────────────────────────────────────────── */}
-      <AppHeader totalSent={totalSent} totalRecv={totalRecv} wsStatus={wsStatus} />
+      <AppHeader totalSent={totalSent} totalRecv={totalRecv} wsStatus={wsStatus} onView={selectView} />
 
       <StatusBanner status={wsStatus} />
 
       {/* ── TAB BAR ───────────────────────────────────────────────── */}
-      <TabNav tab={tab} onSelectTab={selectTab} onSelectGroup={selectGroup} counts={navCounts} />
+      <TabNav tab={tab} onSelectTab={selectTab} onSelectGroup={selectGroup} onOpenSoar={() => openSoar("alerts")} openIncidents={openIncidentCount} />
 
       <div style={{ flex: 1, minHeight: 0, padding: 20, overflow: "auto" }}>  {/* the only scroller: header/nav stay put, table headers stick */}
 
@@ -346,6 +421,8 @@ export default function NetMonitor() {
         {tab === "graph" && (
           <TrafficTab
             history={history}
+            emptyText={connectionProblem(wsStatus)?.title}
+            measured={measured}
             apps={apps}
             blockedApps={blockedApps}
             connections={connections}
@@ -362,7 +439,12 @@ export default function NetMonitor() {
 
         {/* ══ ANALYTICS TAB ════════════════════════════════════════ */}
         {tab === "analytics" && (
-          <AnalyticsTab apps={apps} connections={connections} />
+          <AnalyticsTab apps={apps} connections={connections} measured={measured} />
+        )}
+
+        {/* ══ HISTORY TAB ══════════════════════════════════════════ */}
+        {tab === "history" && (
+          <HistoryTab result={historyResult} onRequest={requestHistory} wsReady={wsStatus === "connected"} />
         )}
 
         {/* ══ NETWORK MAP TAB ══════════════════════════════════════ */}
@@ -382,16 +464,11 @@ export default function NetMonitor() {
             apps={apps}
             appHistory={appHistory}
             blockedApps={blockedApps}
-            blocklist={blocklist}
-            blockedIps={blockedIps}
-            newBlocklistIp={newBlocklistIp}
-            setNewBlocklistIp={setNewBlocklistIp}
             searchFilter={searchFilter}
             setSearchFilter={setSearchFilter}
-            askToConnect={askToConnect}
-            setAskToConnect={setAskToConnect}
             toggleBlock={toggleBlock}
             triggerAction={triggerAction}
+            onOpenBlocks={() => openSoar("actions")}
           />
         )}
 
@@ -412,51 +489,12 @@ export default function NetMonitor() {
           />
         )}
 
-        {/* ══ ALERTS TAB ═══════════════════════════════════════════ */}
-        {tab === "alerts" && (
-          <AlertsTab alerts={alerts} />
-        )}
-
-        {/* ══ INCIDENTS TAB ════════════════════════════════════════ */}
-        {tab === "incidents" && (
-          <IncidentsTab
-            incidents={incidents}
-            onAcknowledge={acknowledgeIncident}
-            onResolve={resolveIncident}
-            onAction={triggerAction}
-            apps={apps}
-          />
-        )}
-
-        {/* ══ PLAYBOOKS TAB ════════════════════════════════════════ */}
-        {tab === "playbooks" && (
-          <PlaybooksTab
-            playbooks={playbooks}
-            incidents={incidents}
-            playbookActivity={playbookActivity}
-            dryRunResults={dryRunResults}
-            dryRunLoading={dryRunLoading}
-            onToggle={togglePlaybook}
-            onDryRun={dryRunPlaybook}
-            onSave={savePlaybook}
-            onDelete={deletePlaybook}
-            onReload={reloadPlaybooks}
-            wsReady={wsStatus === "connected"}
-          />
-        )}
-
-        {/* ══ AUDIT TAB ════════════════════════════════════════════ */}
-        {tab === "audit" && (
-          <AuditLogTab auditLog={auditLog} undoStack={undoStack} onAction={triggerAction} />
-        )}
-
         {/* ══ SETTINGS TAB ═════════════════════════════════════════ */}
         {tab === "settings" && (
           <SettingsTab
             settings={settings}
-            soarStats={soarStats}
             onSave={saveSettings}
-            onRefreshFeeds={refreshFeeds}
+            onOpenSoar={openSoar}
             wsReady={wsStatus === "connected"}
           />
         )}

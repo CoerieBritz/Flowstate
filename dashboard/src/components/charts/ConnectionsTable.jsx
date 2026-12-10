@@ -3,7 +3,7 @@ import { formatRate } from "../../lib/format";
 import { PANEL, T, withAlpha } from "../../lib/theme";
 
 // Top connections — aggregated by (app, host, protocol), sortable
-export function ConnectionsTable({ connections, apps }) {
+export function ConnectionsTable({ connections }) {
   const [sortField, setSortField] = useState("bw");
   const [sortDir, setSortDir] = useState("desc");
   const startTimesRef = useRef(new Map());
@@ -22,25 +22,18 @@ export function ConnectionsTable({ connections, apps }) {
     const agg = new Map();
     connections.forEach((c) => {
       const key = `${c.app}||${c.host}||${c.protocol}`;
-      if (!agg.has(key)) agg.set(key, { app: c.app, host: c.host, protocol: c.protocol, count: 0 });
-      agg.get(key).count++;
+      if (!agg.has(key)) agg.set(key, { app: c.app, host: c.host, protocol: c.protocol, recv: 0, sent: 0 });
+      const row = agg.get(key);
+      row.recv += c.recv;
+      row.sent += c.sent;
     });
-
-    // Proportional bandwidth per aggregated row
-    const appTotals = new Map(
-      apps.map((a) => [a.name, { recv: a.recv, sent: a.sent, n: connections.filter((c) => c.app === a.name).length || 1 }])
-    );
 
     return [...agg.entries()].map(([key, row]) => {
-      const ab = appTotals.get(row.app);
-      const frac = ab ? row.count / ab.n : 0;
-      const recv = ab ? ab.recv * frac : 0;
-      const sent = ab ? ab.sent * frac : 0;
       const startTs = startTimesRef.current.get(key);
       const duration = startTs ? Math.floor((Date.now() - startTs) / 1000) : 0;
-      return { key, ...row, recv, sent, bw: recv + sent, duration };
+      return { key, ...row, bw: row.recv + row.sent, duration };
     });
-  }, [connections, apps]);
+  }, [connections]);
 
   const sorted = useMemo(() => {
     return [...rows].sort((a, b) => {

@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableDelayedExpansion
 
-:: ── FlowState - Tauri Dev Mode ─────────────────────────────────────────────
+:: -- FlowState - Tauri Dev Mode ---------------------------------------------
 :: Starts the Tauri dev window (Vite dev server + Rust hot-reload).
 :: The Python backend is spawned automatically by the Tauri app on startup.
 ::
@@ -14,7 +14,7 @@ setlocal EnableDelayedExpansion
 :: For the plain dev workflow without Tauri:
 ::   1. Run: python flowstate_backend.py  (as Administrator)
 ::   2. Run: cd dashboard && npm run dev
-:: ─────────────────────────────────────────────────────────────────────────────
+:: -----------------------------------------------------------------------------
 
 cd /d "%~dp0"
 

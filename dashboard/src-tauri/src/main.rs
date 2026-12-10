@@ -15,6 +15,9 @@ struct BackendState(std::sync::Arc<Mutex<Option<CommandChild>>>);
 /// Holds the WebSocket auth token generated at startup.
 struct TokenState(String);
 
+/// Why the backend stopped; None while it is running.
+struct BackendExit(Mutex<Option<String>>);
+
 // ── Token generation ──────────────────────────────────────────────────────────
 
 fn generate_token() -> String {
@@ -28,6 +31,29 @@ fn generate_token() -> String {
 #[tauri::command]
 fn get_ws_token(state: tauri::State<TokenState>) -> String {
     state.0.clone()
+}
+
+#[tauri::command]
+fn backend_exit(state: tauri::State<BackendExit>) -> Option<String> {
+    state.0.lock().unwrap().clone()
+}
+
+/// The only sites the app links to. Opened in the user's own browser.
+const LINKS: [&str; 5] = [
+    "https://npcap.com/",
+    "https://db-ip.com",
+    "https://www.virustotal.com/gui/join-us",
+    "https://www.abuseipdb.com/register",
+    "https://auth.abuse.ch/",
+];
+
+#[tauri::command]
+#[allow(deprecated)] // the suggested replacement is another plugin, for one call
+fn open_link(app: AppHandle, url: String) -> Result<(), String> {
+    if !LINKS.contains(&url.as_str()) {
+        return Err(format!("Not a known link: {url}"));
+    }
+    app.shell().open(url, None).map_err(|e| e.to_string())
 }
 
 // ── Backend lifecycle ─────────────────────────────────────────────────────────
@@ -71,11 +97,14 @@ fn spawn_backend(app: &AppHandle, token: &str) -> Result<CommandChild, Box<dyn s
     log_to_file(&log_path, &format!("[FlowState] Data directory : {data_dir_str}"));
 
     // Spawn the PyInstaller-compiled backend as a Tauri sidecar.
-    // Pass the auth token so the backend can verify WebSocket clients.
+    // Pass the auth token so the backend can verify WebSocket clients, and our
+    // PID so it exits with us: child.kill() only reaches PyInstaller's launcher
+    // process, not the backend it started.
+    let parent_pid = std::process::id().to_string();
     let spawn_result = app
         .shell()
         .sidecar("flowstate-backend")?
-        .args(["--data-dir", &data_dir_str])
+        .args(["--data-dir", data_dir_str.as_str(), "--parent-pid", parent_pid.as_str()])
         .env("FLOWSTATE_TOKEN", token)
         .spawn();
 
@@ -95,12 +124,19 @@ fn spawn_backend(app: &AppHandle, token: &str) -> Result<CommandChild, Box<dyn s
     // buffer never fills up and blocks the backend process.
     // Every line is also appended to flowstate.log with a timestamp.
     let log_path2 = log_path.clone();
+    let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
         use tauri_plugin_shell::process::CommandEvent;
+        // What the backend says about itself, to explain it if it stops
+        let mut said: Vec<String> = Vec::new();
+        let mut last_error = String::new();
         while let Some(event) = rx.recv().await {
             match event {
                 CommandEvent::Stdout(line) => {
                     let msg = String::from_utf8_lossy(&line);
+                    if let Some(text) = msg.trim().strip_prefix("[FLOWSTATE] ") {
+                        said.push(text.to_string());
+                    }
                     let ts  = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
                     let entry = format!("[{ts}] [stdout] {msg}");
                     log_to_file(&log_path2, &entry);
@@ -108,6 +144,9 @@ fn spawn_backend(app: &AppHandle, token: &str) -> Result<CommandChild, Box<dyn s
                 CommandEvent::Stderr(line) => {
                     let msg = String::from_utf8_lossy(&line);
                     let ts  = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+                    if !msg.trim().is_empty() && !msg.starts_with("[PYI-") {
+                        last_error = msg.trim().to_string();
+                    }
                     let entry = format!("[{ts}] [stderr] {msg}");
                     log_to_file(&log_path2, &entry);
                 }
@@ -124,6 +163,14 @@ fn spawn_backend(app: &AppHandle, token: &str) -> Result<CommandChild, Box<dyn s
                         status.code, status.signal
                     );
                     log_to_file(&log_path2, &entry);
+                    let reason = if !said.is_empty() {
+                        said.join(" ")
+                    } else if !last_error.is_empty() {
+                        last_error
+                    } else {
+                        format!("It ended with code {:?}.", status.code)
+                    };
+                    *app2.state::<BackendExit>().0.lock().unwrap() = Some(reason);
                     break;
                 }
                 _ => {}
@@ -139,10 +186,11 @@ fn spawn_backend(app: &AppHandle, token: &str) -> Result<CommandChild, Box<dyn s
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
-        .invoke_handler(tauri::generate_handler![get_ws_token])
+        .invoke_handler(tauri::generate_handler![get_ws_token, backend_exit, open_link])
         .setup(|app| {
             let token = generate_token();
             app.manage(TokenState(token.clone()));
+            app.manage(BackendExit(Mutex::new(None)));
             match spawn_backend(app.handle(), &token) {
                 Ok(child) => {
                     app.manage(BackendState(std::sync::Arc::new(Mutex::new(Some(child)))));
@@ -151,6 +199,8 @@ fn main() {
                 Err(e) => {
                     eprintln!("[FlowState] ERROR: Failed to start backend: {e}");
                     eprintln!("[FlowState] The dashboard will load but network data will not be available.");
+                    *app.state::<BackendExit>().0.lock().unwrap() =
+                        Some(format!("It could not be started: {e}"));
                     // Still register state so the close handler won't panic.
                     app.manage(BackendState(std::sync::Arc::new(Mutex::new(None))));
                 }

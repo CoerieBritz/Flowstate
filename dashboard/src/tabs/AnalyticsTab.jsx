@@ -1,3 +1,4 @@
+import { EstimateNote } from "../components/EstimateNote";
 import { SectionHeader } from "../components/SectionHeader";
 import { PALETTE } from "../lib/colors";
 import { PANEL, T } from "../lib/theme";
@@ -7,9 +8,11 @@ import { DonutChart } from "../components/charts/DonutChart";
 import { SankeyChart } from "../components/charts/SankeyChart";
 import { TreemapChart } from "../components/charts/TreemapChart";
 
-export function AnalyticsTab({ apps, connections }) {
+export function AnalyticsTab({ apps, connections, measured }) {
   return (
     <div>
+      <EstimateNote measured={measured} />
+
       {/* ── 1. Summary stat cards ─────────────────────────── */}
       <AnalyticsSummary apps={apps} connections={connections} />
 
@@ -75,7 +78,7 @@ export function AnalyticsTab({ apps, connections }) {
         <SectionHeader
           title="TOP 10 CONNECTIONS"
           desc="Aggregated by app + destination. Click column headers to sort. Bandwidth is estimated proportionally from each app's total." />
-        <ConnectionsTable connections={connections} apps={apps} />
+        <ConnectionsTable connections={connections} />
       </div>
 
       {/* ── 5. Treemap ─────────────────────────────────────── */}

@@ -23,26 +23,16 @@ const NODE_ABBR = { gateway: "GW", this_pc: "PC", internet: "IN", phone: "PH", p
 
 const getNodeAbbr = (type) => NODE_ABBR[type] || "PC";
 
-// Compute per-internet-destination estimated bandwidth from app data
-function computeInetBandwidth(connections, apps) {
+// Bandwidth per internet destination
+function computeInetBandwidth(connections) {
   const bwMap = new Map(); // ip -> { recv, sent, count }
-  const countMap = new Map();
   connections.forEach((c) => {
     if (!c.remote || c.remote === "N/A") return;
-    countMap.set(c.remote, (countMap.get(c.remote) || 0) + 1);
-  });
-  (apps || []).forEach((app) => {
-    const appConns = connections.filter((c) => c.app === app.name);
-    const totalConns = appConns.length || 1;
-    const ipCnt = new Map();
-    appConns.forEach((c) => { if (c.remote) ipCnt.set(c.remote, (ipCnt.get(c.remote) || 0) + 1); });
-    ipCnt.forEach((cnt, ip) => {
-      const frac = cnt / totalConns;
-      if (!bwMap.has(ip)) bwMap.set(ip, { recv: 0, sent: 0, count: countMap.get(ip) || 0 });
-      const b = bwMap.get(ip);
-      b.recv += app.recv * frac;
-      b.sent += app.sent * frac;
-    });
+    if (!bwMap.has(c.remote)) bwMap.set(c.remote, { recv: 0, sent: 0, count: 0 });
+    const b = bwMap.get(c.remote);
+    b.recv += c.recv;
+    b.sent += c.sent;
+    b.count++;
   });
   return bwMap;
 }
@@ -213,8 +203,8 @@ export function NetworkMap({ gateway, localIp, lanDevices, connections, apps }) 
     document.addEventListener("pointerup", onUp);
   };
 
-  // Live bandwidth (recomputed every second from connections+apps — does NOT restart sim)
-  const inetBandwidth = useMemo(() => computeInetBandwidth(connections, apps), [connections, apps]);
+  // Live bandwidth (recomputed every second from connections — does NOT restart sim)
+  const inetBandwidth = useMemo(() => computeInetBandwidth(connections), [connections]);
   const connCounts = useMemo(() => {
     const m = new Map();
     (connections || []).forEach((c) => { if (c.remote) m.set(c.remote, (m.get(c.remote) || 0) + 1); });

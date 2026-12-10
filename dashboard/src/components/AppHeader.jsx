@@ -1,11 +1,12 @@
 import { formatBytes } from "../lib/format";
 import { T, withAlpha } from "../lib/theme";
+import { ViewSwitch } from "./ViewSwitch";
 
 // Served from public/logo.png (copied from src/assets/logo.png by
 // scripts/copy-assets.mjs; see that file for why it isn't imported).
 const LOGO_URL = "/logo.png";
 
-export function AppHeader({ totalSent, totalRecv, wsStatus }) {
+export function AppHeader({ totalSent, totalRecv, wsStatus, onView }) {
   const wsStatusColor = { connecting: T.warning, connected: "#22c55e", disconnected: T.danger, auth_failed: T.danger }[wsStatus];
 
   return (
@@ -24,8 +25,9 @@ export function AppHeader({ totalSent, totalRecv, wsStatus }) {
         </div>
       </div>
 
-      {/* Session totals + connection status */}
+      {/* View switch + session totals + connection status */}
       <div style={{ display: "flex", alignItems: "center", gap: 24 }}>
+        <ViewSwitch view="flowstate" onChange={onView} />
         <div style={{ textAlign: "right" }}>
           <div style={{ fontFamily: T.fontLabel, fontSize: 11, fontWeight: 600, color: T.textSecondary, letterSpacing: 1.5, marginBottom: 2 }}>TOTAL SESSION</div>
           <div style={{ fontFamily: T.fontMono, fontSize: 15, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>

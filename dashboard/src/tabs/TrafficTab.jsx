@@ -1,11 +1,13 @@
+import { openLink } from "../lib/links";
 import { formatRateDetailed } from "../lib/format";
 import { PANEL, T, withAlpha } from "../lib/theme";
 import { AppBandwidthBarsWithDrillIn } from "../components/charts/AppBandwidthBarsWithDrillIn";
+import { EstimateNote } from "../components/EstimateNote";
 import { GlobalConnectionMap } from "../components/charts/GlobalConnectionMap";
 import { TrafficGraph } from "../components/charts/TrafficGraph";
 import { TrendBadge } from "../components/charts/TrendBadge";
 
-export function TrafficTab({ history, apps, blockedApps, connections, soarStats, incidents, graphContainerRef, graphWidth, toggleBlock, triggerAction, threatCount, openIncidentCount }) {
+export function TrafficTab({ history, emptyText, measured, apps, blockedApps, connections, soarStats, incidents, graphContainerRef, graphWidth, toggleBlock, triggerAction, threatCount, openIncidentCount }) {
   // Smoothed rates: average last 5 polls to avoid 0-spike display
   const smoothRate = (field) => {
     if (history.length === 0) return 0;
@@ -73,7 +75,7 @@ export function TrafficTab({ history, apps, blockedApps, connections, soarStats,
             <span><span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: T.upload, marginRight: 4 }} />Upload</span>
           </div>
         </div>
-        <TrafficGraph history={history} width={graphWidth} height={260} />
+        <TrafficGraph history={history} width={graphWidth} height={260} emptyText={emptyText} />
       </div>
 
       {/* Per-app bandwidth bars with drill-in */}
@@ -81,6 +83,7 @@ export function TrafficTab({ history, apps, blockedApps, connections, soarStats,
         <div style={{ fontFamily: T.fontLabel, fontSize: 11, color: T.textSecondary, letterSpacing: 1, marginBottom: 12 }}>
           TOP APPS BY BANDWIDTH <span style={{ color: T.textMuted, fontWeight: 400 }}>(per app · cyan = download, violet = upload)</span>
         </div>
+        <EstimateNote measured={measured} />
         <AppBandwidthBarsWithDrillIn
           apps={apps}
           connections={connections}
@@ -95,7 +98,11 @@ export function TrafficTab({ history, apps, blockedApps, connections, soarStats,
         <div style={{ fontFamily: T.fontLabel, fontSize: 11, color: T.textSecondary, letterSpacing: 1, marginBottom: 12 }}>
           GLOBAL CONNECTION MAP <span style={{ color: T.textMuted, fontWeight: 400 }}>(dot size = bandwidth · hover for details · click to inspect)</span>
         </div>
-        <GlobalConnectionMap connections={connections} apps={apps} />
+        <GlobalConnectionMap connections={connections} />
+        <div style={{ fontSize: 11, color: T.textMuted, marginTop: 8 }}>
+          Dots mark the country, or the data centre if its name gives it away ·{" "}
+          <span style={{ color: T.accent, cursor: "pointer" }} onClick={() => openLink("https://db-ip.com")}>IP Geolocation by DB-IP</span>
+        </div>
       </div>
     </div>
   );

@@ -25,8 +25,12 @@ export function useContainerWidth(ref, fallback = 800) {
     roRef.current = ro;
   });
 
-  // Clean up when the component goes away
-  useEffect(() => () => roRef.current?.disconnect(), []);
+  // Clean up when the component goes away. Forget the node too: React's dev
+  // mode runs effects twice, and the second run must observe it again.
+  useEffect(() => () => {
+    roRef.current?.disconnect();
+    nodeRef.current = null;
+  }, []);
 
   return width;
 }

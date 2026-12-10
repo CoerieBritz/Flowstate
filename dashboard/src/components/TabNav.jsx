@@ -45,12 +45,12 @@ function NavButton({ active, onClick, children, size = "group", title }) {
  *   tab           active tab id
  *   onSelectTab   (tabId) => void
  *   onSelectGroup (groupId) => void   — opens that group's last-used tab
- *   counts        { alerts, incidents, playbooks, audit, openIncidents }
+ *   onOpenSoar    () => void          — switches to the alerts in FlowState-SOAR
+ *   openIncidents number on that link
  */
-export function TabNav({ tab, onSelectTab, onSelectGroup, counts }) {
+export function TabNav({ tab, onSelectTab, onSelectGroup, onOpenSoar, openIncidents }) {
   const activeGroup = groupOfTab(tab);
   const group = NAV_GROUPS.find((g) => g.id === activeGroup);
-  const subCount = { alerts: counts.alerts, incidents: counts.incidents, playbooks: counts.playbooks, audit: counts.audit };
 
   return (
     <div style={{ background: T.chrome, borderBottom: `1px solid ${T.panelBorder}` }}>
@@ -59,9 +59,12 @@ export function TabNav({ tab, onSelectTab, onSelectGroup, counts }) {
         {NAV_GROUPS.map((g) => (
           <NavButton key={g.id} active={activeGroup === g.id} onClick={() => onSelectGroup(g.id)}>
             {g.label}
-            {g.id === "soar" && <Badge value={counts.openIncidents} color={T.incidents} />}
           </NavButton>
         ))}
+        <NavButton active={false} onClick={onOpenSoar} title="Open the alerts in FlowState-SOAR">
+          SOAR ALERTS ↗
+          <Badge value={openIncidents} color={T.incidents} />
+        </NavButton>
         <div style={{ flex: 1 }} />
         <NavButton active={tab === "settings"} onClick={() => onSelectTab("settings")} title="Settings">
           ⚙️ <span style={{ marginLeft: 8 }}>SETTINGS</span>
@@ -73,7 +76,6 @@ export function TabNav({ tab, onSelectTab, onSelectGroup, counts }) {
         {group ? group.tabs.map((t) => (
           <NavButton key={t.id} size="sub" active={tab === t.id} onClick={() => onSelectTab(t.id)}>
             {t.label}
-            <Badge value={subCount[t.id]} color={t.id === "incidents" ? T.incidents : T.textSecondary} />
           </NavButton>
         )) : (
           <span style={{ fontFamily: T.fontLabel, fontSize: 14, fontWeight: 600, letterSpacing: 1, color: T.textSecondary, padding: "0 16px" }}>
